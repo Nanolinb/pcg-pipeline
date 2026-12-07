@@ -11,6 +11,10 @@ signal footprint_move_finished(id: StringName)
 signal vertex_drag_finished(id: StringName)
 signal connector_placed(building_id: StringName, edge_index: int, edge_t: float)
 signal connector_selected(connector_id: StringName)
+signal connector_drag_started(connector_id: StringName)
+signal connector_moved(connector_id: StringName, position: Vector3)
+signal connector_move_finished(connector_id: StringName)
+signal connector_remove_requested(connector_id: StringName)
 signal bridge_node_selected(bridge_id: StringName, node_index: int)
 signal bridge_node_moved(bridge_id: StringName, node_index: int, position: Vector3)
 signal bridge_node_drag_finished(bridge_id: StringName)
@@ -36,6 +40,7 @@ var _drag_vertex: int = -1
 var _drag_bridge: StringName = &""
 var _drag_node: int = -1
 var _drag_handle: StringName = &""
+var _drag_connector: StringName = &""
 var _drag_building := false
 var _last_building_world := Vector2.ZERO
 var _pan_offset := Vector2.ZERO
@@ -152,6 +157,9 @@ func _gui_input(event: InputEvent) -> void:
 					vertex_drag_finished.emit(_drag_id)
 					_drag_id = &""
 					_drag_vertex = -1
+				if _drag_connector != &"":
+					connector_move_finished.emit(_drag_connector)
+					_drag_connector = &""
 				if _drag_node >= 0:
 					bridge_node_drag_finished.emit(_drag_bridge)
 					_drag_bridge = &""
@@ -164,7 +172,12 @@ func _gui_input(event: InputEvent) -> void:
 			_panning = false
 		accept_event()
 	elif event is InputEventMouseMotion:
-		if _drag_vertex >= 0:
+		if _drag_connector != &"":
+			var point := screen_to_world(event.position)
+			connector_moved.emit(_drag_connector,
+				Vector3(snappedf(point.x, 0.25), 0.0, snappedf(point.y, 0.25)))
+			queue_redraw()
+		elif _drag_vertex >= 0:
 			var footprint := plan.get_footprint(_drag_id)
 			if footprint != null:
 				var point := screen_to_world(event.position)
@@ -251,6 +264,14 @@ func _pick_connector(position: Vector2) -> Dictionary:
 	return {}
 
 func _handle_node_click(position: Vector2) -> void:
+	var connector_hit := _pick_connector(position)
+	if not connector_hit.is_empty():
+		selected_connector_id = connector_hit["id"]
+		_drag_connector = selected_connector_id
+		connector_selected.emit(selected_connector_id)
+		connector_drag_started.emit(selected_connector_id)
+		queue_redraw()
+		return
 	var node_hit := _pick_bridge_node(position)
 	if not node_hit.is_empty():
 		selected_bridge_id = node_hit["bridge"]
@@ -272,6 +293,11 @@ func _handle_add_click(position: Vector2) -> void:
 		_panning = true
 
 func _handle_remove_click(position: Vector2) -> void:
+	var connector_hit := _pick_connector(position)
+	if not connector_hit.is_empty():
+		connector_remove_requested.emit(connector_hit["id"])
+		queue_redraw()
+		return
 	var node_hit := _pick_bridge_node(position)
 	if not node_hit.is_empty() and node_hit.get("handle", &"") == &"":
 		selected_bridge_id = node_hit["bridge"]

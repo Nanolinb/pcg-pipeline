@@ -188,8 +188,10 @@ func _build_ui() -> void:
 	reset_button.text = "重置视角 (F)"
 	reset_button.pressed.connect(_reset_camera)
 	library_box.add_child(reset_button)
+	_add_heading(library_box, "工作台切换")
+	_add_hint(library_box, "当前：表面组件（Ctrl/⌘+1）\n切换会重新载入目标工作台。")
 	var building_button := Button.new()
-	building_button.text = "打开建筑平面工作台"
+	building_button.text = "建筑平面 / 廊桥（Ctrl/⌘+2）"
 	building_button.focus_mode = Control.FOCUS_NONE
 	building_button.pressed.connect(func(): get_tree().change_scene_to_file("res://scenes/building_workbench.tscn"))
 	library_box.add_child(building_button)
@@ -403,7 +405,12 @@ func _unhandled_input(event: InputEvent) -> void:
 		elif dragging_component and selected != null:
 			_drag_selected(event.position)
 	elif event is InputEventKey and event.pressed and not event.echo:
-		if event.keycode == KEY_F:
+		if (event.ctrl_pressed or event.meta_pressed) and event.keycode == KEY_1:
+			status_label.text = "当前已是表面组件工作台；Ctrl/⌘+2 进入建筑平面与廊桥。"
+		elif (event.ctrl_pressed or event.meta_pressed) and event.keycode == KEY_2:
+			get_viewport().set_input_as_handled()
+			get_tree().change_scene_to_file("res://scenes/building_workbench.tscn")
+		elif event.keycode == KEY_F:
 			_reset_camera()
 		elif event.keycode == KEY_ESCAPE:
 			_select_component(null)

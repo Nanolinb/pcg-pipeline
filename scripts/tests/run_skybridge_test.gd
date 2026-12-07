@@ -488,6 +488,21 @@ func _test_workbench_integration() -> void:
 		"端点高度调整应换算为楼层写回结合点")
 	_check(is_equal_approx(workbench.plan.get_skybridge(&"bridge_demo").node_positions()[0].y, 7.8),
 		"桥端点应随高度调整升到新楼层")
+	workbench._on_connector_drag_started(&"conn_l_tower")
+	workbench._on_connector_moved(&"conn_l_tower", Vector3(0.2, 0.0, -1.75))
+	_check(is_equal_approx(workbench.plan.get_connector(&"conn_l_tower").edge_t, 0.125),
+		"结合点应吸附到建筑轮廓最近点")
+	_check(absf(workbench.plan.get_skybridge(&"bridge_demo").node_positions()[0].z + 1.75) < 0.001,
+		"桥端点应与结合点锁定联动")
+	workbench._on_connector_move_finished(&"conn_l_tower")
+	workbench._on_bridge_node_moved(&"bridge_demo", 0, Vector3(0.2, 0.0, -0.25))
+	_check(is_equal_approx(workbench.plan.get_connector(&"conn_l_tower").edge_t, 0.875),
+		"桥端点拖动应约束在建筑轮廓上")
+	workbench._on_connector_remove_requested(&"conn_l_tower")
+	_check(workbench.plan.get_skybridge(&"bridge_demo") == null, "删除结合点应移除关联廊桥")
+	_check(workbench.plan.get_connector(&"conn_tower_l") != null, "另一端结合点应保留以便重新标注")
+	workbench.undo_redo.undo()
+	_check(workbench.plan.get_skybridge(&"bridge_demo") != null, "撤销应恢复结合点与廊桥")
 	workbench._on_bridge_section_started(&"bridge_demo")
 	workbench._on_bridge_section_changed(&"bridge_demo", &"width", 3.0)
 	workbench._on_bridge_section_changed(&"bridge_demo", &"height", 4.0)
@@ -609,8 +624,8 @@ func _total_windows(building: Node3D) -> int:
 	return count
 
 func _finish() -> void:
-	if checks != 123:
-		failures.append("实际执行检查数 %d 与预期 123 不符，可能存在脚本错误中断了测试" % checks)
+	if checks != 129:
+		failures.append("实际执行检查数 %d 与预期 129 不符，可能存在脚本错误中断了测试" % checks)
 	if failures.is_empty():
 		print("SKYBRIDGE_TEST_RESULT: PASS checks=%d" % checks)
 		quit(0)

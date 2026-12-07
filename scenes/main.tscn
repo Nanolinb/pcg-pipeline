@@ -1,6 +1,11 @@
-[gd_scene load_steps=2 format=3]
+[gd_scene format=3 uid="uid://dk8crpcsv8mrt"]
 
-[ext_resource type="Script" path="res://scripts/main.gd" id="1_main"]
+[ext_resource type="Script" uid="uid://81wdxdc4e6xr" path="res://scripts/main.gd" id="1_main"]
+[ext_resource type="Script" uid="uid://bktjhgs7gbhq0" path="res://scripts/fused_wall.gd" id="2_0wfyh"]
 
-[node name="Main" type="Node3D"]
+[node name="Main" type="Node3D" unique_id=708145906]
 script = ExtResource("1_main")
+
+[node name="平面主体墙" type="Node3D" parent="." unique_id=1944905406]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 2.5, 0)
+script = ExtResource("2_0wfyh")

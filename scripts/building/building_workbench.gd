@@ -42,6 +42,7 @@ var gizmos: PCGSkybridgeGizmos
 var right_panel: PanelContainer
 var _main_drag: Dictionary = {}
 var _main_drag_before: Dictionary = {}
+var _connector_drag_before: Dictionary = {}
 var camera_target := Vector3(0.8, 3.8, 1.0)
 var camera_yaw: float = -0.7
 var camera_pitch: float = 0.58
@@ -228,7 +229,7 @@ func _build_ui() -> void:
 	_mode_button(left, "模式：标注结合点", PCGBuildingPlanEditor.InteractionMode.CONNECTOR,
 		"结合点模式：点击建筑立面边缘放置廊桥结合点；点击已有结合点选中后，可用下方“结合点楼层”修改其楼层。")
 	_mode_button(left, "模式：桥节点编辑", PCGBuildingPlanEditor.InteractionMode.BRIDGE_NODE,
-		"桥节点模式：顶视图拖动节点/手柄调水平弯曲；主视图拖贝塞尔手柄调垂直弯曲，拖中点截面框调宽高（底板基准不变）。")
+		"桥节点模式：顶视图拖动节点/手柄调水平弯曲；主视图拖贝塞尔手柄调垂直弯曲，拖中点截面框调宽高；\n拖动结合点沿建筑轮廓移动（端点联动锁定），删除模式下点结合点可删除并重新标注。")
 	_mode_button(left, "模式：增加节点", PCGBuildingPlanEditor.InteractionMode.BRIDGE_ADD,
 		"增加节点模式：点击桥曲线即在最近位置插入一个节点；按钮保持高亮，可连续添加。")
 	_mode_button(left, "模式：减少节点", PCGBuildingPlanEditor.InteractionMode.BRIDGE_REMOVE,
@@ -322,7 +323,9 @@ func _build_ui() -> void:
 	_button(right, "修复选中建筑", _repair_selected)
 	_button(right, "撤销 / 重做", func(): status_label.text = "快捷键：⌘/Ctrl+Z 撤销，Shift+⌘/Ctrl+Z 重做。")
 	_button(right, "重置视角 (F)", _reset_camera)
-	_button(right, "返回表面组件示例", func(): get_tree().change_scene_to_file("res://scenes/main.tscn"))
+	_add_heading(right, "工作台切换")
+	_add_hint(right, "当前：建筑平面 / 廊桥（Ctrl/⌘+2）\n切换会重新载入目标工作台。")
+	_button(right, "表面组件（Ctrl/⌘+1）", func(): get_tree().change_scene_to_file("res://scenes/main.tscn"))
 	_add_hint(right, "中键平移 · 右键环绕 · 滚轮缩放\n⌘/Ctrl+Z 撤销 · Delete 删除")
 
 func _make_plan_editor() -> PCGBuildingPlanEditor:
@@ -336,6 +339,10 @@ func _make_plan_editor() -> PCGBuildingPlanEditor:
 	editor.vertex_drag_finished.connect(_on_vertex_drag_finished)
 	editor.connector_placed.connect(_on_connector_placed)
 	editor.connector_selected.connect(_on_connector_selected)
+	editor.connector_drag_started.connect(_on_connector_drag_started)
+	editor.connector_moved.connect(_on_connector_moved)
+	editor.connector_move_finished.connect(_on_connector_move_finished)
+	editor.connector_remove_requested.connect(_on_connector_remove_requested)
 	editor.bridge_node_selected.connect(_on_bridge_node_selected)
 	editor.bridge_node_moved.connect(_on_bridge_node_moved)
 	editor.bridge_node_drag_finished.connect(_on_bridge_node_drag_finished)
@@ -606,7 +613,15 @@ func _apply_connector_floor(connector: PCGSkybridgeConnector, floor_value: int) 
 		return -1
 	var before := _plan_snapshot()
 	connector.floor = clampi(floor_value, 0, footprint.floors - 1)
-	# 已连接的廊桥端点随结合点楼层移动，中间节点保持在两端中点。
+	_follow_connector_anchor(connector)
+	_sync_plan()
+	_register_plan_action("修改结合点楼层", before, _plan_snapshot(), &"connector_floor:%s" % connector.id)
+	status_label.text = "结合点 %s 楼层已改为 F%d；门洞与已连接廊桥已联动。" % [connector.id, connector.floor]
+	return connector.floor
+
+# 结合点与桥端点锁定：端点（含回缩）及中间节点随结合点位置/楼层移动。
+func _follow_connector_anchor(connector: PCGSkybridgeConnector) -> void:
+	var footprint := plan.get_footprint(connector.building_id)
 	var anchor := connector.anchor(footprint)
 	var end_position: Vector3 = anchor["position"] - anchor["outward"] * SkybridgeGen.RECESS_DEPTH
 	for bridge in plan.skybridges:
@@ -622,10 +637,77 @@ func _apply_connector_floor(connector: PCGSkybridgeConnector, floor_value: int) 
 			var first: Vector3 = bridge.nodes[0]["position"]
 			var last: Vector3 = bridge.nodes[bridge.nodes.size() - 1]["position"]
 			bridge.set_node_position(bridge.nodes.size() / 2, (first + last) * 0.5)
+
+# 把世界坐标投影到宿主建筑轮廓上，约束结合点位置（可跨边），并联动桥端点。
+func _apply_connector_position(connector: PCGSkybridgeConnector, world_point: Vector3) -> void:
+	var footprint := plan.get_footprint(connector.building_id)
+	if footprint == null:
+		return
+	var polygon := footprint.normalized_polygon()
+	if polygon.size() < 3:
+		return
+	var point := Vector2(world_point.x, world_point.z)
+	var best := {}
+	var best_distance := INF
+	for edge_index in polygon.size():
+		var a := polygon[edge_index]
+		var b := polygon[(edge_index + 1) % polygon.size()]
+		var closest := Geometry2D.get_closest_point_to_segment(point, a, b)
+		var distance := closest.distance_to(point)
+		if distance < best_distance:
+			best_distance = distance
+			var length := maxf(a.distance_to(b), 0.001)
+			best = {
+				"edge_index": edge_index,
+				"edge_t": clampf(a.distance_to(closest) / length, 0.02, 0.98),
+			}
+	if not best.is_empty():
+		connector.edge_index = best["edge_index"]
+		connector.edge_t = best["edge_t"]
+		_follow_connector_anchor(connector)
+
+func _on_connector_drag_started(connector_id: StringName) -> void:
+	_connector_drag_before = _plan_snapshot()
+	_on_connector_selected(connector_id)
+
+func _on_connector_moved(connector_id: StringName, position: Vector3) -> void:
+	var connector := plan.get_connector(connector_id)
+	if connector == null:
+		return
+	_apply_connector_position(connector, position)
+	_sync_skybridges()
+	plan_editor.set_plan(plan)
+	if detail_plan_editor != null:
+		detail_plan_editor.set_plan(plan)
+
+func _on_connector_move_finished(connector_id: StringName) -> void:
+	if _connector_drag_before.is_empty():
+		return
+	_register_plan_action("移动廊桥结合点", _connector_drag_before, _plan_snapshot(),
+		&"connector_move:%s" % connector_id)
+	_connector_drag_before = {}
+	status_label.text = "结合点已沿建筑轮廓移动；门洞与桥端点同步更新。"
+
+# 删除结合点：若已被廊桥使用则同时删除该桥，另一端结合点保留，可重新标注连接。
+func _on_connector_remove_requested(connector_id: StringName) -> void:
+	var connector := plan.get_connector(connector_id)
+	if connector == null:
+		return
+	var before := _plan_snapshot()
+	var dead_bridges: Array = []
+	for bridge in plan.skybridges:
+		if bridge != null and (bridge.connector_a == connector_id or bridge.connector_b == connector_id):
+			dead_bridges.append(bridge)
+	for bridge in dead_bridges:
+		plan.skybridges.erase(bridge)
+	plan.connectors.erase(connector)
+	if selected_connector_id == connector_id:
+		selected_connector_id = &""
+	plan_editor.selected_connector_id = &""
 	_sync_plan()
-	_register_plan_action("修改结合点楼层", before, _plan_snapshot(), &"connector_floor:%s" % connector.id)
-	status_label.text = "结合点 %s 楼层已改为 F%d；门洞与已连接廊桥已联动。" % [connector.id, connector.floor]
-	return connector.floor
+	_register_plan_action("删除廊桥结合点", before, _plan_snapshot())
+	status_label.text = "已删除结合点 %s%s；可在“标注结合点”模式下重新标注。" % [
+		connector_id, "及关联廊桥" if not dead_bridges.is_empty() else ""]
 
 func _on_connector_placed(building_id: StringName, edge_index: int, edge_t: float) -> void:
 	var footprint := plan.get_footprint(building_id)
@@ -761,6 +843,17 @@ func _on_bridge_node_moved(bridge_id: StringName, node_index: int, position: Vec
 	var bridge := plan.get_skybridge(bridge_id)
 	if bridge == null:
 		return
+	if node_index == 0 or node_index == bridge.nodes.size() - 1:
+		# 端点与结合点锁定：端点拖动投影到宿主建筑轮廓，结合点与端点一起移动。
+		var connector := plan.get_connector(
+			bridge.connector_a if node_index == 0 else bridge.connector_b)
+		if connector != null:
+			_apply_connector_position(connector, position)
+			_sync_skybridges()
+			plan_editor.set_plan(plan)
+			if detail_plan_editor != null:
+				detail_plan_editor.set_plan(plan)
+			return
 	bridge.set_node_position(node_index, position)
 	_sync_skybridges()
 	plan_editor.set_plan(plan)
@@ -1286,6 +1379,14 @@ func _role_name(role: int) -> String:
 	return ["立面窗", "入口", "屋顶边线", "墙角", "立面出挑", "屋顶设备", "屋顶晾衣", "窗外晾衣", "小阳台", "双门入口", "廊桥"][role]
 
 func _input(event: InputEvent) -> void:
+	if event is InputEventKey and event.pressed and not event.echo \
+			and (event.ctrl_pressed or event.meta_pressed) and event.keycode in [KEY_1, KEY_2]:
+		if event.keycode == KEY_1:
+			get_tree().change_scene_to_file("res://scenes/main.tscn")
+		else:
+			status_label.text = "当前已是建筑平面 / 廊桥工作台；Ctrl/⌘+1 进入表面组件。"
+		get_viewport().set_input_as_handled()
+		return
 	if event is InputEventKey and event.pressed and not event.echo \
 			and event.keycode == KEY_Z and (event.ctrl_pressed or event.meta_pressed):
 		if event.shift_pressed:
