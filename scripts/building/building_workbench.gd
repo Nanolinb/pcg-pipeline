@@ -230,10 +230,15 @@ func _build_ui() -> void:
 		"结合点模式：点击建筑立面边缘放置廊桥结合点；点击已有结合点选中后，可用下方“结合点楼层”修改其楼层。")
 	_mode_button(left, "模式：桥节点编辑", PCGBuildingPlanEditor.InteractionMode.BRIDGE_NODE,
 		"桥节点模式：顶视图拖动节点/手柄调水平弯曲；主视图拖贝塞尔手柄调垂直弯曲，拖中点截面框调宽高；\n拖动结合点沿建筑轮廓移动（端点联动锁定），删除模式下点结合点可删除并重新标注。")
-	_mode_button(left, "模式：增加节点", PCGBuildingPlanEditor.InteractionMode.BRIDGE_ADD,
-		"增加节点模式：点击桥曲线即在最近位置插入一个节点；按钮保持高亮，可连续添加。")
-	_mode_button(left, "模式：减少节点", PCGBuildingPlanEditor.InteractionMode.BRIDGE_REMOVE,
-		"减少节点模式：点击内部节点删除该节点；点击起点或终点则删除整条廊桥及其两端入口（可撤销）。")
+	var node_ops := HBoxContainer.new()
+	node_ops.add_theme_constant_override("separation", 6)
+	left.add_child(node_ops)
+	var add_node_button := _mode_button(node_ops, "增加节点", PCGBuildingPlanEditor.InteractionMode.BRIDGE_ADD,
+		"增加节点：点击桥曲线在最近位置插入节点；再次点击其他模式退出。")
+	add_node_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	var remove_node_button := _mode_button(node_ops, "减少节点", PCGBuildingPlanEditor.InteractionMode.BRIDGE_REMOVE,
+		"减少节点：点击内部节点删除该节点；点击起点/终点删除整条廊桥及入口（可撤销）。")
+	remove_node_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	var gizmo_toggle := CheckBox.new()
 	gizmo_toggle.text = "显示主视图手柄"
 	gizmo_toggle.tooltip_text = "显示或隐藏主视图中的横截面与贝塞尔手柄，默认勾选。"
@@ -438,7 +443,7 @@ func _spin_row(parent: VBoxContainer, text: String, minimum: float, maximum: flo
 	row.add_child(spin)
 	return spin
 
-func _button(parent: VBoxContainer, text: String, callback: Callable) -> Button:
+func _button(parent: Container, text: String, callback: Callable) -> Button:
 	var button := Button.new()
 	button.text = text
 	button.focus_mode = Control.FOCUS_NONE
@@ -561,7 +566,13 @@ func _set_editor_mode(mode: int, hint: String) -> void:
 	footprint_tab_button.set_pressed_no_signal(mode == PCGBuildingPlanEditor.InteractionMode.FOOTPRINT)
 	skybridge_tab_button.set_pressed_no_signal(mode != PCGBuildingPlanEditor.InteractionMode.FOOTPRINT)
 	for known in _mode_buttons:
-		_mode_buttons[known].set_pressed_no_signal(known == mode)
+		var highlighted: bool = known == mode
+		# 增/减节点属于桥节点编辑的子工具：父模式按钮同时保持高亮。
+		if known == PCGBuildingPlanEditor.InteractionMode.BRIDGE_NODE and mode in [
+				PCGBuildingPlanEditor.InteractionMode.BRIDGE_ADD,
+				PCGBuildingPlanEditor.InteractionMode.BRIDGE_REMOVE]:
+			highlighted = true
+		_mode_buttons[known].set_pressed_no_signal(highlighted)
 	plan_editor.set_interaction_mode(mode)
 	if detail_plan_editor != null:
 		detail_plan_editor.set_interaction_mode(mode)
@@ -583,7 +594,7 @@ func _editor_tab(parent: HBoxContainer, text: String, group: ButtonGroup) -> But
 	parent.add_child(button)
 	return button
 
-func _mode_button(parent: VBoxContainer, text: String, mode: int, hint: String) -> Button:
+func _mode_button(parent: Container, text: String, mode: int, hint: String) -> Button:
 	var button := _button(parent, text, func(): _set_editor_mode(mode, hint))
 	button.toggle_mode = true
 	_mode_buttons[mode] = button
@@ -619,7 +630,7 @@ func _apply_connector_floor(connector: PCGSkybridgeConnector, floor_value: int) 
 	status_label.text = "结合点 %s 楼层已改为 F%d；门洞与已连接廊桥已联动。" % [connector.id, connector.floor]
 	return connector.floor
 
-# 结合点与桥端点锁定：端点（含回缩）及中间节点随结合点位置/楼层移动。
+# 结合点与桥端点锁定：只移动端点，不重置中间节点与用户已编辑的手柄/曲线形状。
 func _follow_connector_anchor(connector: PCGSkybridgeConnector) -> void:
 	var footprint := plan.get_footprint(connector.building_id)
 	var anchor := connector.anchor(footprint)
@@ -632,11 +643,8 @@ func _follow_connector_anchor(connector: PCGSkybridgeConnector) -> void:
 			index = 0
 		elif bridge.connector_b == connector.id:
 			index = bridge.nodes.size() - 1
-		if index >= 0 and bridge.nodes.size() >= 3:
+		if index >= 0:
 			bridge.set_node_position(index, end_position)
-			var first: Vector3 = bridge.nodes[0]["position"]
-			var last: Vector3 = bridge.nodes[bridge.nodes.size() - 1]["position"]
-			bridge.set_node_position(bridge.nodes.size() / 2, (first + last) * 0.5)
 
 # 把世界坐标投影到宿主建筑轮廓上，约束结合点位置（可跨边），并联动桥端点。
 func _apply_connector_position(connector: PCGSkybridgeConnector, world_point: Vector3) -> void:

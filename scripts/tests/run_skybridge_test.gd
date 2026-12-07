@@ -488,6 +488,21 @@ func _test_workbench_integration() -> void:
 		"端点高度调整应换算为楼层写回结合点")
 	_check(is_equal_approx(workbench.plan.get_skybridge(&"bridge_demo").node_positions()[0].y, 7.8),
 		"桥端点应随高度调整升到新楼层")
+	# 联动不应重置用户编辑的中间节点与手柄
+	var demo_bridge2 = workbench.plan.get_skybridge(&"bridge_demo")
+	demo_bridge2.set_node_position(1, Vector3(1.5, 3.2, -0.5))
+	demo_bridge2.set_node_handle(1, &"out", Vector3(0.5, 0.0, 1.0))
+	workbench._apply_connector_floor(workbench.plan.get_connector(&"conn_l_tower"), 2)
+	_check(demo_bridge2.nodes[1]["position"] == Vector3(1.5, 3.2, -0.5), "结合点联动不应重置中间节点")
+	_check(demo_bridge2.has_node_handle(1, &"out"), "结合点联动不应清除贝塞尔手柄")
+	# 顶视图手柄对未显式设置的节点也应可拾取（推导手柄）
+	var demo_positions = demo_bridge2.node_positions()
+	var derived_out: Vector3 = (demo_positions[1] - demo_positions[0]) * (demo_bridge2.node_tension(0) / 3.0)
+	var derived_screen: Vector2 = workbench.plan_editor.world_to_screen(
+		Vector2(demo_positions[0].x + derived_out.x, demo_positions[0].z + derived_out.z))
+	var handle_hit: Dictionary = workbench.plan_editor._pick_bridge_node(derived_screen)
+	_check(not handle_hit.is_empty() and handle_hit.get("handle", &"") == &"out",
+		"顶视图默认节点也应显示并可拾取推导贝塞尔手柄")
 	workbench._on_connector_drag_started(&"conn_l_tower")
 	workbench._on_connector_moved(&"conn_l_tower", Vector3(0.2, 0.0, -1.75))
 	_check(is_equal_approx(workbench.plan.get_connector(&"conn_l_tower").edge_t, 0.125),
@@ -503,6 +518,13 @@ func _test_workbench_integration() -> void:
 	_check(workbench.plan.get_connector(&"conn_tower_l") != null, "另一端结合点应保留以便重新标注")
 	workbench.undo_redo.undo()
 	_check(workbench.plan.get_skybridge(&"bridge_demo") != null, "撤销应恢复结合点与廊桥")
+	workbench._set_editor_mode(PCGBuildingPlanEditor.InteractionMode.BRIDGE_ADD, "")
+	_check(workbench._mode_buttons[PCGBuildingPlanEditor.InteractionMode.BRIDGE_ADD].button_pressed
+		and not workbench._mode_buttons[PCGBuildingPlanEditor.InteractionMode.BRIDGE_REMOVE].button_pressed,
+		"增加节点按钮应高亮且与减少节点互斥")
+	_check(workbench._mode_buttons[PCGBuildingPlanEditor.InteractionMode.BRIDGE_NODE].button_pressed,
+		"增/减节点激活时桥节点编辑父模式也保持高亮")
+	workbench._set_editor_mode(PCGBuildingPlanEditor.InteractionMode.FOOTPRINT, "")
 	workbench._on_bridge_section_started(&"bridge_demo")
 	workbench._on_bridge_section_changed(&"bridge_demo", &"width", 3.0)
 	workbench._on_bridge_section_changed(&"bridge_demo", &"height", 4.0)
@@ -624,8 +646,8 @@ func _total_windows(building: Node3D) -> int:
 	return count
 
 func _finish() -> void:
-	if checks != 129:
-		failures.append("实际执行检查数 %d 与预期 129 不符，可能存在脚本错误中断了测试" % checks)
+	if checks != 134:
+		failures.append("实际执行检查数 %d 与预期 134 不符，可能存在脚本错误中断了测试" % checks)
 	if failures.is_empty():
 		print("SKYBRIDGE_TEST_RESULT: PASS checks=%d" % checks)
 		quit(0)

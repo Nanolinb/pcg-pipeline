@@ -361,6 +361,16 @@ func _pick_edge(position: Vector2) -> Dictionary:
 				}
 	return best
 
+# 手柄偏移：显式设置优先，否则按 tension 推导对称手柄（顶视图默认也可见可拖）。
+func _handle_offset(bridge: PCGSkybridgeDefinition, index: int, kind: StringName) -> Vector3:
+	if bridge.has_node_handle(index, kind):
+		return bridge.node_handle(index, kind)
+	var positions := bridge.node_positions()
+	var previous: Vector3 = positions[max(index - 1, 0)]
+	var next: Vector3 = positions[min(index + 1, positions.size() - 1)]
+	var offset := (next - previous) * (bridge.node_tension(index) / 3.0)
+	return offset if kind == &"out" else -offset
+
 func _pick_bridge_node(position: Vector2) -> Dictionary:
 	for bridge in plan.skybridges:
 		if bridge == null:
@@ -368,13 +378,12 @@ func _pick_bridge_node(position: Vector2) -> Dictionary:
 		var positions := bridge.node_positions()
 		for index in positions.size():
 			var node_screen := world_to_screen(Vector2(positions[index].x, positions[index].z))
-			# 手柄优先：命中手柄端点即拖手柄，其次才选中节点本身。
+			# 手柄优先：命中手柄端点即拖手柄（含推导手柄），其次才选中节点本身。
 			for kind in [&"in", &"out"]:
-				if bridge.has_node_handle(index, kind):
-					var handle_pos: Vector3 = positions[index] + bridge.node_handle(index, kind)
-					var handle_screen := world_to_screen(Vector2(handle_pos.x, handle_pos.z))
-					if handle_screen.distance_to(position) <= NODE_PICK_RADIUS - 2.0:
-						return {"bridge": bridge.id, "index": index, "handle": kind}
+				var handle_pos: Vector3 = positions[index] + _handle_offset(bridge, index, kind)
+				var handle_screen := world_to_screen(Vector2(handle_pos.x, handle_pos.z))
+				if handle_screen.distance_to(position) <= NODE_PICK_RADIUS - 2.0:
+					return {"bridge": bridge.id, "index": index, "handle": kind}
 			if node_screen.distance_to(position) <= NODE_PICK_RADIUS:
 				return {"bridge": bridge.id, "index": index, "handle": &""}
 	return {}
@@ -451,16 +460,15 @@ func _draw_skybridges() -> void:
 		var positions := bridge.node_positions()
 		for index in positions.size():
 			var screen := world_to_screen(Vector2(positions[index].x, positions[index].z))
-			# 贝塞尔手柄：节点与手柄端点连线 + 端点小圆点。
+			# 贝塞尔手柄：节点与手柄端点连线 + 端点小圆点（未显式设置时用推导手柄）。
 			for kind in [&"in", &"out"]:
-				if bridge.has_node_handle(index, kind):
-					var handle_pos: Vector3 = positions[index] + bridge.node_handle(index, kind)
-					var handle_screen := world_to_screen(Vector2(handle_pos.x, handle_pos.z))
-					var active := selected and index == selected_node_index
-					draw_line(screen, handle_screen,
-						Color("ffd166") if active else color.darkened(0.1), 1.5 if active else 1.0)
-					draw_circle(handle_screen, 4.5 if active else 3.2,
-						Color("ffe3a3") if active else Color("e8c47f"))
+				var handle_pos: Vector3 = positions[index] + _handle_offset(bridge, index, kind)
+				var handle_screen := world_to_screen(Vector2(handle_pos.x, handle_pos.z))
+				var active := selected and index == selected_node_index
+				draw_line(screen, handle_screen,
+					Color("ffd166") if active else color.darkened(0.1), 1.5 if active else 1.0)
+				draw_circle(handle_screen, 4.5 if active else 3.2,
+					Color("ffe3a3") if active else Color("e8c47f"))
 			var radius := 6.5 if selected and index == selected_node_index else 4.5
 			var rect := Rect2(screen - Vector2(radius, radius), Vector2(radius * 2.0, radius * 2.0))
 			draw_rect(rect, Color("ffd9a0") if selected and index == selected_node_index else color)
