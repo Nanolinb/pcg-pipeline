@@ -17,4 +17,5 @@
 ## 腾讯文档同步
 
 - 组件文档与发布说明同步到腾讯文档空间「PCG 建筑群编辑系统」：<https://docs.qq.com/space/DZWNhamhvUGtoQmRJ>。
-- 本地 `docs/component_docs/` 为上传前的规范源；更新后提醒用户同步，或在获得 docs.qq.com 已登录的浏览器会话后代为上传。
+- 版本记录以 `docs/releases/版本汇总.md` 为单一维护源（已合并 v0.13.0～v0.16.2 及未发布更新），更新后重新上传同名文件替换。
+- 上传方式：空间「知识模式」→「添加资料」→「选择文件」，本地文件位于 `docs/component_docs/` 与 `docs/releases/`；内置浏览器已登录 docs.qq.com 时可直接代为上传。
