@@ -5,15 +5,28 @@ extends Node3D
 # 只负责可视化与拾取/拖拽计算，数据修改与撤销由 workbench 处理。
 
 const PICK_PIXELS := 16.0
+const HANDLE_PICK_PIXELS := 22.0
 
 var camera: Camera3D
 var grips: Array[Dictionary] = []
+var _hover: Dictionary = {}
+
+# 悬停/选中高亮：让"哪个手柄被选中了"可见。
+func set_hover(grip: Dictionary) -> void:
+	if _hover == grip:
+		return
+	if not _hover.is_empty():
+		_hover["visual"].material_override = _grip_material(_hover["base_color"])
+	_hover = grip
+	if not _hover.is_empty():
+		_hover["visual"].material_override = _grip_material(Color("ffd166"))
 
 func rebuild(plan: PCGBuildingPlan) -> void:
 	for child in get_children():
 		remove_child(child)
 		child.free()
 	grips.clear()
+	_hover = {}
 	if plan == null or camera == null:
 		return
 	for bridge in plan.skybridges:
@@ -71,18 +84,20 @@ func _build_handle_gizmos(bridge: PCGSkybridgeDefinition) -> void:
 
 func pick(screen_position: Vector2) -> Dictionary:
 	var best := {}
-	var best_distance := PICK_PIXELS
+	var best_distance := HANDLE_PICK_PIXELS
 	if camera == null:
 		return best
 	for grip in grips:
 		var screen: Vector2 = camera.unproject_position(grip["position"])
 		var distance := screen.distance_to(screen_position)
-		if distance < best_distance:
+		var radius := HANDLE_PICK_PIXELS if grip["kind"] == "handle" else PICK_PIXELS
+		if distance < best_distance and distance <= radius:
 			best_distance = distance
 			best = grip
 	return best
 
-# 拖拽换算：handle 返回 {"offset": Vector3}（主视图只调垂直弯曲，水平分量保持不变）；width/height 返回对应数值。
+# 拖拽换算：width/height 返回对应数值。贝塞尔手柄的垂直拖拽走
+# workbench._drag_main 的起点锚定 + 屏幕纵向增量模型，不经过本函数。
 func drag_value(grip: Dictionary, screen_position: Vector2) -> Dictionary:
 	if camera == null:
 		return {}
@@ -90,20 +105,9 @@ func drag_value(grip: Dictionary, screen_position: Vector2) -> Dictionary:
 	var direction := camera.project_ray_normal(screen_position)
 	var meta: Dictionary = grip["meta"]
 	var kind: String = grip["kind"]
-	if kind == "handle":
-		var node: Vector3 = meta["node"]
-		# 竖直面：沿手柄水平方向与 Y 轴张成，只改手柄的垂直分量。
-		var offset_dir: Vector3 = grip["position"] - node
-		offset_dir.y = 0.0
-		if offset_dir.length() < 0.001:
-			offset_dir = Vector3.FORWARD
-		offset_dir = offset_dir.normalized()
-		var hit: Variant = Plane(offset_dir, offset_dir.dot(node)).intersects_ray(origin, direction)
-		if hit != null:
-			var offset: Vector3 = grip["position"] - node
-			offset.y = hit.y - node.y
-			return {"offset": offset}
-	elif kind == "width":
+	if kind != "width" and kind != "height":
+		return {}
+	if kind == "width":
 		var center: Vector3 = meta["center"]
 		var right: Vector3 = meta["right"]
 		var hit: Variant = Plane(Vector3.UP, center.y).intersects_ray(origin, direction)
@@ -120,15 +124,16 @@ func drag_value(grip: Dictionary, screen_position: Vector2) -> Dictionary:
 	return {}
 
 func _add_grip(kind: String, bridge_id: StringName, position: Vector3, meta: Dictionary) -> void:
-	grips.append({"kind": kind, "bridge_id": bridge_id, "position": position, "meta": meta})
+	var base_color := Color("6fd3c7") if kind != "handle" else Color("e8c47f")
 	var mesh := BoxMesh.new()
-	mesh.size = Vector3.ONE * (0.18 if kind != "handle" else 0.13)
+	mesh.size = Vector3.ONE * (0.18 if kind != "handle" else 0.16)
 	var visual := MeshInstance3D.new()
 	visual.mesh = mesh
 	visual.position = position
-	visual.material_override = _grip_material(
-		Color("6fd3c7") if kind != "handle" else Color("e8c47f"))
+	visual.material_override = _grip_material(base_color)
 	add_child(visual)
+	grips.append({"kind": kind, "bridge_id": bridge_id, "position": position,
+		"meta": meta, "visual": visual, "base_color": base_color})
 
 func _add_line(a: Vector3, b: Vector3, color: Color) -> void:
 	var mesh := ImmediateMesh.new()

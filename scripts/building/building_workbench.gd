@@ -42,6 +42,9 @@ var gizmos: PCGSkybridgeGizmos
 var right_panel: PanelContainer
 var _main_drag: Dictionary = {}
 var _main_drag_before: Dictionary = {}
+var _main_drag_start_screen := Vector2.ZERO
+var _main_drag_start_offset := Vector3.ZERO
+var _main_drag_ppm: float = 0.01
 var _connector_drag_before: Dictionary = {}
 var camera_target := Vector3(0.8, 3.8, 1.0)
 var camera_yaw: float = -0.7
@@ -1446,6 +1449,13 @@ func _unhandled_input(event: InputEvent) -> void:
 					if not hit.is_empty():
 						_main_drag = hit
 						_main_drag_before = _bridge_snapshot(plan.get_skybridge(hit["bridge_id"]))
+						_main_drag_start_screen = event.position
+						if hit["kind"] == "handle":
+							var meta: Dictionary = hit["meta"]
+							_main_drag_start_offset = hit["position"] - meta["node"]
+							_main_drag_ppm = _meters_per_pixel(hit["position"])
+						gizmos.set_hover(hit)
+						status_label.text = "已选中 %s 的贝塞尔手柄：上下拖动调垂直弯曲，水平移动不影响。" % hit["bridge_id"]
 						get_viewport().set_input_as_handled()
 			else:
 				if not _main_drag.is_empty():
@@ -1480,17 +1490,27 @@ func _on_gizmo_toggle(pressed: bool) -> void:
 	if gizmos != null:
 		gizmos.visible = pressed
 
+# 手柄所在深度上 1 米对应的屏幕像素数，保证拖拽行程与手柄行程成比例。
+func _meters_per_pixel(world_pos: Vector3) -> float:
+	var a: Vector2 = camera.unproject_position(world_pos)
+	var b: Vector2 = camera.unproject_position(world_pos + Vector3.UP)
+	var dy := absf(b.y - a.y)
+	return 1.0 / dy if dy > 0.001 else 0.01
+
 func _drag_main(screen_position: Vector2) -> void:
 	var value := gizmos.drag_value(_main_drag, screen_position)
-	if value.is_empty():
-		return
 	var bridge := plan.get_skybridge(_main_drag["bridge_id"])
 	if bridge == null:
 		return
+	if _main_drag["kind"] != "handle" and value.is_empty():
+		return
 	match String(_main_drag["kind"]):
 		"handle":
+			# 起点锚定 + 屏幕纵向增量：只在上下方向响应，按手柄深度换算比例，横向移动无效、不跳变。
 			var meta: Dictionary = _main_drag["meta"]
-			bridge.set_node_handle(int(meta["index"]), meta["handle"], value["offset"])
+			var offset := _main_drag_start_offset
+			offset.y = _main_drag_start_offset.y - (screen_position.y - _main_drag_start_screen.y) * _main_drag_ppm
+			bridge.set_node_handle(int(meta["index"]), meta["handle"], offset)
 			_sync_skybridges()
 		"width":
 			_on_bridge_section_changed(bridge.id, &"width", value["width"])
