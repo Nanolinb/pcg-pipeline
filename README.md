@@ -72,6 +72,7 @@ godot --path . -s scripts/tests/run_wall_panel_graphical_test.gd
 - `docs/component_docs/` — 每个组件的「目标 + 修改记录」文档（18 份）
 - `docs/building_component_authoring.md` / `docs/component_authoring.md` — 组件制作与验收规则
 - `docs/core_contracts.md` — 共享内核公共契约
+- `docs/releases/` — 版本发布说明；`版本汇总.md` 为合并后的单一维护源（含未发布更新），同步腾讯文档用
 - 腾讯文档空间：[PCG 建筑群编辑系统](https://docs.qq.com/space/DZWNhamhvUGtoQmRJ)
 
 ## 工程结构
