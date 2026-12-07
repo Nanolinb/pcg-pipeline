@@ -55,6 +55,8 @@ var detail_window: Window
 var detail_plan_editor: PCGBuildingPlanEditor
 var detail_zoom_label: Label
 var fusion_button: Button
+var footprint_tab_button: Button
+var skybridge_tab_button: Button
 var regenerate_bridge_button: Button
 var status_label: Label
 var stats_label: Label
@@ -208,9 +210,21 @@ func _build_ui() -> void:
 	fusion_button.disabled = true
 	_button(left, "删除选中面岛", _delete_selected)
 	_add_hint(left, "Shift+单击可多选建筑；至少两栋轮廓相交/相接时才能融合。")
+	left.add_child(HSeparator.new())
+	var editor_tabs := HBoxContainer.new()
+	editor_tabs.add_theme_constant_override("separation", 6)
+	left.add_child(editor_tabs)
+	var tab_group := ButtonGroup.new()
+	footprint_tab_button = _editor_tab(editor_tabs, "主体平面", tab_group)
+	footprint_tab_button.pressed.connect(func(): _set_editor_mode(
+		PCGBuildingPlanEditor.InteractionMode.FOOTPRINT,
+		"建筑主体平面编辑模式：拖动整栋或顶点；Shift+单击多选。"))
+	skybridge_tab_button = _editor_tab(editor_tabs, "廊桥编辑", tab_group)
+	skybridge_tab_button.pressed.connect(func(): _set_editor_mode(
+		PCGBuildingPlanEditor.InteractionMode.BRIDGE_NODE,
+		"桥节点模式：顶视图拖动节点/手柄调水平弯曲；主视图拖贝塞尔手柄调垂直弯曲。"))
+	footprint_tab_button.set_pressed_no_signal(true)
 	_add_heading(left, "廊桥编辑")
-	_mode_button(left, "模式：建筑主体平面编辑", PCGBuildingPlanEditor.InteractionMode.FOOTPRINT,
-		"建筑主体平面编辑模式：拖动整栋或顶点；Shift+单击多选。")
 	_mode_button(left, "模式：标注结合点", PCGBuildingPlanEditor.InteractionMode.CONNECTOR,
 		"结合点模式：点击建筑立面边缘放置廊桥结合点；点击已有结合点选中后，可用下方“结合点楼层”修改其楼层。")
 	_mode_button(left, "模式：桥节点编辑", PCGBuildingPlanEditor.InteractionMode.BRIDGE_NODE,
@@ -219,7 +233,6 @@ func _build_ui() -> void:
 		"增加节点模式：点击桥曲线即在最近位置插入一个节点；按钮保持高亮，可连续添加。")
 	_mode_button(left, "模式：减少节点", PCGBuildingPlanEditor.InteractionMode.BRIDGE_REMOVE,
 		"减少节点模式：点击内部节点删除该节点；点击起点或终点则删除整条廊桥及其两端入口（可撤销）。")
-	_mode_buttons[PCGBuildingPlanEditor.InteractionMode.FOOTPRINT].set_pressed_no_signal(true)
 	var gizmo_toggle := CheckBox.new()
 	gizmo_toggle.text = "显示主视图手柄"
 	gizmo_toggle.tooltip_text = "显示或隐藏主视图中的横截面与贝塞尔手柄，默认勾选。"
@@ -538,6 +551,8 @@ func _update_bridge_info(result: Dictionary) -> void:
 	bridge_info_label.text = "\n".join(lines)
 
 func _set_editor_mode(mode: int, hint: String) -> void:
+	footprint_tab_button.set_pressed_no_signal(mode == PCGBuildingPlanEditor.InteractionMode.FOOTPRINT)
+	skybridge_tab_button.set_pressed_no_signal(mode != PCGBuildingPlanEditor.InteractionMode.FOOTPRINT)
 	for known in _mode_buttons:
 		_mode_buttons[known].set_pressed_no_signal(known == mode)
 	plan_editor.set_interaction_mode(mode)
@@ -550,6 +565,16 @@ func _set_editor_mode(mode: int, hint: String) -> void:
 		selected_node_index = -1
 		_update_node_editor()
 	status_label.text = hint
+
+func _editor_tab(parent: HBoxContainer, text: String, group: ButtonGroup) -> Button:
+	var button := Button.new()
+	button.text = text
+	button.toggle_mode = true
+	button.button_group = group
+	button.focus_mode = Control.FOCUS_NONE
+	button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	parent.add_child(button)
+	return button
 
 func _mode_button(parent: VBoxContainer, text: String, mode: int, hint: String) -> Button:
 	var button := _button(parent, text, func(): _set_editor_mode(mode, hint))

@@ -172,6 +172,21 @@ func _run() -> void:
 	await physics_frame
 	_check(workbench.building_nodes.size() == 3, "工作台应显示三栋可编辑建筑")
 	_check(workbench.catalog.definitions.size() == 12, "工作台应显示完整标准组件库")
+	_check(not workbench._mode_buttons.has(PCGBuildingPlanEditor.InteractionMode.FOOTPRINT),
+		"旧建筑主体平面模式按钮应被页签替代")
+	_check(workbench.footprint_tab_button.button_pressed and not workbench.skybridge_tab_button.button_pressed,
+		"编辑页签默认应互斥选中主体平面")
+	workbench.skybridge_tab_button.pressed.emit()
+	_check(workbench.plan_editor.interaction_mode == PCGBuildingPlanEditor.InteractionMode.BRIDGE_NODE
+		and workbench.skybridge_tab_button.button_pressed and not workbench.footprint_tab_button.button_pressed,
+		"廊桥编辑页签应激活桥节点编辑")
+	workbench._set_editor_mode(PCGBuildingPlanEditor.InteractionMode.BRIDGE_ADD, "增加节点测试")
+	_check(workbench.skybridge_tab_button.button_pressed and not workbench.footprint_tab_button.button_pressed,
+		"增加或减少节点时仍应保持廊桥编辑页签")
+	workbench.footprint_tab_button.pressed.emit()
+	_check(workbench.plan_editor.interaction_mode == PCGBuildingPlanEditor.InteractionMode.FOOTPRINT
+		and workbench.footprint_tab_button.button_pressed and not workbench.skybridge_tab_button.button_pressed,
+		"主体平面页签应切回主体编辑并取消廊桥页签")
 	var untouched: Node3D = workbench.building_nodes[&"house_tower"]
 	var selected: PCGBuildingFootprint = workbench.plan.get_footprint(&"house_l")
 	selected.polygon[0] += Vector2(-0.5, 0.0)
