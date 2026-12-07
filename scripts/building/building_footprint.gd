@@ -21,6 +21,10 @@ extends Resource
 @export var use_double_entrance: bool = false
 @export_range(0.4, 4.0, 0.05) var wall_panel_width: float = 1.75
 @export var wall_panels_fused: bool = true
+@export var fused_sections: Array = []
+@export var fused_floor_offsets := PackedInt32Array()
+@export var fused_min_floors: int = 1
+@export var fused_uniform_floors: bool = false
 var ground_elevation: float = 0.0
 
 func normalized_polygon() -> PackedVector2Array:
@@ -34,8 +38,24 @@ func normalized_polygon() -> PackedVector2Array:
 		result.reverse()
 	return result
 
+func is_fused() -> bool:
+	return not fused_sections.is_empty()
+
+func minimum_floors() -> int:
+	return fused_min_floors if is_fused() else 1
+
+func set_fused_floors(value: int) -> void:
+	floors = maxi(value, minimum_floors())
+	for index in fused_sections.size():
+		fused_sections[index].floors = floors if fused_uniform_floors else floors - fused_floor_offsets[index]
+
 func height() -> float:
-	return float(floors) * floor_height
+	if not is_fused():
+		return float(floors) * floor_height
+	var highest := ground_elevation
+	for section in fused_sections:
+		highest = maxf(highest, section.ground_elevation + section.height())
+	return highest - ground_elevation
 
 func validation_errors() -> PackedStringArray:
 	var errors := PackedStringArray()
@@ -63,13 +83,28 @@ func validation_errors() -> PackedStringArray:
 			if hit != null:
 				errors.append("平面轮廓存在自交：边 %d 与 %d。" % [index, other])
 				return errors
+	if is_fused():
+		if fused_floor_offsets.size() != fused_sections.size():
+			errors.append("融合分区的楼层偏移数量不一致。")
+		for index in fused_sections.size():
+			var section: PCGBuildingFootprint = fused_sections[index]
+			if section == null or section.is_fused():
+				errors.append("融合分区必须是非空的独立建筑。")
+				continue
+			for issue in section.validation_errors():
+				errors.append("分区 %s：%s" % [section.id, issue])
+			if index < fused_floor_offsets.size():
+				if fused_floor_offsets[index] < 0:
+					errors.append("分区 %s 的楼层偏移不能为负数。" % section.id)
+				elif section.floors + fused_floor_offsets[index] != floors:
+					errors.append("分区 %s 未保持融合顶部差。" % section.id)
 	return errors
 
 func semantic_data() -> Dictionary:
 	var points: Array = []
 	for point in normalized_polygon():
 		points.append([point.x, point.y])
-	return {
+	var data := {
 		"id": String(id),
 		"polygon": points,
 		"floors": floors,
@@ -87,6 +122,15 @@ func semantic_data() -> Dictionary:
 			String(double_door_component_id),
 		],
 	}
+	if is_fused():
+		var sections: Array = []
+		for section in fused_sections:
+			sections.append(section.semantic_data())
+		data["fused_sections"] = sections
+		data["fused_floor_offsets"] = Array(fused_floor_offsets)
+		data["fused_min_floors"] = fused_min_floors
+		data["fused_uniform_floors"] = fused_uniform_floors
+	return data
 
 static func signed_area(points: PackedVector2Array) -> float:
 	var area := 0.0

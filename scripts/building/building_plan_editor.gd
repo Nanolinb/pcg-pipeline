@@ -3,6 +3,7 @@ class_name PCGBuildingPlanEditor
 extends Control
 
 signal footprint_selected(id: StringName, additive: bool)
+signal section_selected(id: StringName)
 signal vertex_drag_started(id: StringName)
 signal footprint_edited(id: StringName)
 signal footprint_move_started(id: StringName)
@@ -31,6 +32,8 @@ const EDGE_PICK_RADIUS := 12.0
 var plan: PCGBuildingPlan
 var selected_id: StringName = &""
 var selected_ids: Array[StringName] = []
+var selected_section_id: StringName = &""
+var _drag_section_id: StringName = &""
 var interaction_mode: int = InteractionMode.FOOTPRINT
 var selected_bridge_id: StringName = &""
 var selected_connector_id: StringName = &""
@@ -65,6 +68,7 @@ func select_footprint(id: StringName) -> void:
 func set_selection(ids: Array[StringName], primary: StringName) -> void:
 	selected_ids = ids.duplicate()
 	selected_id = primary
+	selected_section_id = &""
 	queue_redraw()
 
 func set_interaction_mode(mode: int) -> void:
@@ -156,6 +160,7 @@ func _gui_input(event: InputEvent) -> void:
 				if _drag_vertex >= 0:
 					vertex_drag_finished.emit(_drag_id)
 					_drag_id = &""
+					_drag_section_id = &""
 					_drag_vertex = -1
 				if _drag_connector != &"":
 					connector_move_finished.emit(_drag_connector)
@@ -180,10 +185,16 @@ func _gui_input(event: InputEvent) -> void:
 		elif _drag_vertex >= 0:
 			var footprint := plan.get_footprint(_drag_id)
 			if footprint != null:
+				var target := footprint
+				if not _drag_section_id.is_empty():
+					for section in footprint.fused_sections:
+						if section.id == _drag_section_id:
+							target = section
+							break
 				var point := screen_to_world(event.position)
 				point.x = snappedf(point.x, 0.25)
 				point.y = snappedf(point.y, 0.25)
-				footprint.polygon[_drag_vertex] = point
+				target.polygon[_drag_vertex] = point
 				footprint_edited.emit(_drag_id)
 				queue_redraw()
 		elif _drag_node >= 0:
@@ -219,7 +230,10 @@ func _handle_footprint_click(position: Vector2, additive: bool = false) -> void:
 		selected_id = vertex_hit["id"]
 		_drag_id = selected_id
 		_drag_vertex = vertex_hit["index"]
+		_drag_section_id = vertex_hit.get("section_id", &"")
+		selected_section_id = _drag_section_id
 		footprint_selected.emit(selected_id, false)
+		section_selected.emit(selected_section_id)
 		vertex_drag_started.emit(selected_id)
 	else:
 		var footprint := _pick_footprint(screen_to_world(position))
@@ -228,10 +242,18 @@ func _handle_footprint_click(position: Vector2, additive: bool = false) -> void:
 			_drag_id = selected_id
 			_drag_building = true
 			_last_building_world = screen_to_world(position)
+			selected_section_id = _section_at_point(footprint, screen_to_world(position))
 			footprint_selected.emit(selected_id, additive)
+			section_selected.emit(selected_section_id)
 			footprint_move_started.emit(selected_id)
 		else:
 			_panning = true
+
+func _section_at_point(footprint: PCGBuildingFootprint, point: Vector2) -> StringName:
+	for section in footprint.fused_sections:
+		if Geometry2D.is_point_in_polygon(point, section.normalized_polygon()):
+			return section.id
+	return &""
 
 func _handle_connector_click(position: Vector2) -> void:
 	var connector_hit := _pick_connector(position)
@@ -325,9 +347,15 @@ func _pick_vertex(position: Vector2) -> Dictionary:
 	for footprint in plan.footprints:
 		if footprint == null:
 			continue
-		for index in footprint.polygon.size():
-			if world_to_screen(footprint.polygon[index]).distance_to(position) <= 10.0:
-				return {"id": footprint.id, "index": index}
+		if footprint.is_fused():
+			for section in footprint.fused_sections:
+				for index in section.polygon.size():
+					if world_to_screen(section.polygon[index]).distance_to(position) <= 10.0:
+						return {"id": footprint.id, "section_id": section.id, "index": index}
+		else:
+			for index in footprint.polygon.size():
+				if world_to_screen(footprint.polygon[index]).distance_to(position) <= 10.0:
+					return {"id": footprint.id, "section_id": &"", "index": index}
 	return {}
 
 func _pick_footprint(point: Vector2) -> PCGBuildingFootprint:
@@ -414,8 +442,22 @@ func _draw() -> void:
 		var outline := points.duplicate()
 		outline.append(points[0])
 		draw_polyline(outline, Color("f4c66a") if selected else footprint.wall_color.lightened(0.25), 2.5 if selected else 1.5, true)
-		for point in points:
-			draw_circle(point, 5.0 if selected else 3.5, Color("ffe29a") if selected else Color("b9d5d8"))
+		if footprint.is_fused():
+			for section in footprint.fused_sections:
+				var section_points := PackedVector2Array()
+				for point in section.normalized_polygon():
+					section_points.append(world_to_screen(point))
+				if section_points.is_empty():
+					continue
+				var section_outline := section_points.duplicate()
+				section_outline.append(section_points[0])
+				var section_color := Color("8fe0d0") if section.id == selected_section_id else Color("9cb7bd")
+				draw_polyline(section_outline, section_color, 1.5, true)
+				for point in section_points:
+					draw_circle(point, 4.5 if section.id == selected_section_id else 3.5, section_color)
+		else:
+			for point in points:
+				draw_circle(point, 5.0 if selected else 3.5, Color("ffe29a") if selected else Color("b9d5d8"))
 	_draw_connectors()
 	_draw_skybridges()
 

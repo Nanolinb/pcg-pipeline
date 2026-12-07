@@ -9,6 +9,8 @@ const Connector = preload("res://scripts/building/skybridge_connector.gd")
 const SkybridgeGen = preload("res://scripts/building/skybridge_generator.gd")
 const Gizmos = preload("res://scripts/building/skybridge_gizmos.gd")
 const MeshBuildUtil = preload("res://addons/pcg_shared/mesh_build_util.gd")
+const InteriorGen = preload("res://scripts/building/building_interior_generator.gd")
+const DetailWindow = preload("res://scripts/building/building_detail_window.gd")
 
 class FitIconButton extends Button:
 	func _draw() -> void:
@@ -33,6 +35,7 @@ var ground: MeshInstance3D
 var skybridge_root: Node3D
 var building_nodes: Dictionary = {}
 var selected_id: StringName = &""
+var selected_section_id: StringName = &""
 var selected_ids: Array[StringName] = []
 var selected_bridge_id: StringName = &""
 var selected_connector_id: StringName = &""
@@ -58,7 +61,30 @@ var plan_editor: PCGBuildingPlanEditor
 var detail_window: Window
 var detail_plan_editor: PCGBuildingPlanEditor
 var detail_zoom_label: Label
+var detail_selected_label: Label
+var detail_floors_spin: SpinBox
+var detail_floor_height_spin: SpinBox
+var detail_seed_spin: SpinBox
+var fusion_mode_option: OptionButton
+var detail_fusion_mode_option: OptionButton
+var fusion_height_mode: int = 0
+var detail_footprint_tab_button: Button
+var detail_skybridge_tab_button: Button
+var detail_tension_spin: SpinBox
+var detail_node_height_spin: SpinBox
+var detail_connector_floor_spin: SpinBox
+var detail_regenerate_bridge_button: Button
+var detail_delete_bridge_button: Button
+var _detail_mode_buttons: Dictionary = {}
 var fusion_button: Button
+var separate_button: Button
+var detail_fusion_button: Button
+var detail_separate_button: Button
+var interior_button: Button
+var _interior_preview_id: StringName = &""
+var _interior_camera_backup: Dictionary = {}
+var _interior_material_backup: Dictionary = {}
+var _interior_transparent_material: StandardMaterial3D
 var footprint_tab_button: Button
 var skybridge_tab_button: Button
 var regenerate_bridge_button: Button
@@ -79,6 +105,7 @@ var session: BuildingPlanSession
 # 兼容入口：plan/快照/撤销统一经 BuildingPlanSession 的 PCGEditCommandHistory 适配。
 var undo_redo: PCGEditCommandHistory
 var _drag_before: Dictionary = {}
+var _vertex_edit_valid := true
 var _bridge_drag_before: Dictionary = {}
 var _last_param_snapshot: Dictionary = {}
 var _skybridge_digest: String = ""
@@ -196,8 +223,12 @@ func _build_ui() -> void:
 	left_margin.add_theme_constant_override("margin_top", 10)
 	left_margin.add_theme_constant_override("margin_bottom", 10)
 	left_panel.add_child(left_margin)
+	var left_layout := VBoxContainer.new()
+	left_layout.add_theme_constant_override("separation", 8)
+	left_margin.add_child(left_layout)
 	var left_scroll := ScrollContainer.new()
-	left_margin.add_child(left_scroll)
+	left_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	left_layout.add_child(left_scroll)
 	var left := VBoxContainer.new()
 	left.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	left.add_theme_constant_override("separation", 9)
@@ -210,8 +241,15 @@ func _build_ui() -> void:
 	_button(left, "打开独立细节窗口", _open_detail_window)
 	_button(left, "新增面岛 / 建筑", _add_footprint)
 	_button(left, "循环切分选中面岛", _split_selected)
-	fusion_button = _button(left, "融合选中建筑轮廓", _fuse_selected)
+	fusion_button = _button(left, "接触 / 融合选中建筑", _fuse_selected)
 	fusion_button.disabled = true
+	separate_button = _button(left, "分离融合建筑", _separate_selected)
+	separate_button.disabled = true
+	fusion_mode_option = _make_fusion_mode_option()
+	left.add_child(fusion_mode_option)
+	interior_button = _button(left, "内部结构生成 / 侧视查看", _toggle_interior_preview)
+	interior_button.disabled = true
+	interior_button.tooltip_text = "选中单栋建筑后可用：正交侧视，外墙与附着组件半透明，再次点击恢复。"
 	_button(left, "删除选中面岛", _delete_selected)
 	_add_hint(left, "Shift+单击可多选建筑；至少两栋轮廓相交/相接时才能融合。")
 	left.add_child(HSeparator.new())
@@ -339,6 +377,7 @@ func _build_ui() -> void:
 func _make_plan_editor() -> PCGBuildingPlanEditor:
 	var editor := PlanEditor.new()
 	editor.footprint_selected.connect(_select_footprint)
+	editor.section_selected.connect(_on_section_selected)
 	editor.vertex_drag_started.connect(_on_vertex_drag_started)
 	editor.footprint_edited.connect(_on_plan_edited)
 	editor.footprint_move_started.connect(_on_building_move_started)
@@ -391,7 +430,8 @@ func _view_button(parent: HBoxContainer, text: String, callback: Callable) -> vo
 
 func _open_detail_window() -> void:
 	if detail_window == null:
-		detail_window = Window.new()
+		detail_window = DetailWindow.new()
+		detail_window.edit_shortcut.connect(_on_detail_edit_shortcut)
 		detail_window.hide()
 		detail_window.title = "建筑平面细节 · 共享编辑"
 		detail_window.force_native = true
@@ -412,21 +452,124 @@ func _open_detail_window() -> void:
 		detail_zoom_label = Label.new()
 		detail_zoom_label.add_theme_color_override("font_color", Color("9fc4ce"))
 		content.add_child(detail_zoom_label)
+		var workspace := HBoxContainer.new()
+		workspace.size_flags_vertical = Control.SIZE_EXPAND_FILL
+		workspace.add_theme_constant_override("separation", 10)
+		content.add_child(workspace)
 		detail_plan_editor = _make_plan_editor()
-		detail_plan_editor.size_flags_vertical = Control.SIZE_EXPAND_FILL
-		content.add_child(detail_plan_editor)
+		detail_plan_editor.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		workspace.add_child(detail_plan_editor)
 		_install_view_controls(detail_plan_editor)
+		var sidebar := PanelContainer.new()
+		sidebar.custom_minimum_size.x = 270.0
+		workspace.add_child(sidebar)
+		var inspector_scroll := ScrollContainer.new()
+		inspector_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+		sidebar.add_child(inspector_scroll)
+		var inspector := VBoxContainer.new()
+		inspector.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		inspector.add_theme_constant_override("separation", 10)
+		inspector_scroll.add_child(inspector)
+		_add_heading(inspector, "选中楼栋参数")
+		detail_selected_label = Label.new()
+		detail_selected_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		detail_selected_label.add_theme_color_override("font_color", Color("f4cf83"))
+		inspector.add_child(detail_selected_label)
+		detail_floors_spin = _spin_row(inspector, "楼层数", 1.0, 12.0, 1.0)
+		detail_floors_spin.value_changed.connect(_on_floors_changed)
+		detail_floor_height_spin = _spin_row(inspector, "层高（米）", 2.0, 5.0, 0.05)
+		detail_floor_height_spin.value_changed.connect(_on_floor_height_changed)
+		detail_seed_spin = _spin_row(inspector, "细节种子", 0.0, 9999.0, 1.0)
+		detail_seed_spin.value_changed.connect(_on_seed_changed)
+		_add_hint(inspector, "与主窗口右侧参数及撤销历史共享。\n复合建筑保留各分区层高和种子，只统一调整总楼层数。")
+		_add_heading(inspector, "编辑模式")
+		var mode_tabs := HBoxContainer.new()
+		mode_tabs.add_theme_constant_override("separation", 6)
+		inspector.add_child(mode_tabs)
+		var tab_group := ButtonGroup.new()
+		detail_footprint_tab_button = _editor_tab(mode_tabs, "主体平面", tab_group)
+		detail_footprint_tab_button.pressed.connect(func(): _set_editor_mode(
+			PCGBuildingPlanEditor.InteractionMode.FOOTPRINT, "主体平面：拖动建筑或轮廓节点，编辑非标准楼栋。"))
+		detail_skybridge_tab_button = _editor_tab(mode_tabs, "廊桥编辑", tab_group)
+		detail_skybridge_tab_button.pressed.connect(func(): _set_editor_mode(
+			PCGBuildingPlanEditor.InteractionMode.BRIDGE_NODE, "廊桥编辑：选择桥节点、结合点或贝塞尔手柄。"))
+		_add_heading(inspector, "融合规则（下次融合）")
+		detail_fusion_mode_option = _make_fusion_mode_option()
+		inspector.add_child(detail_fusion_mode_option)
+		_add_heading(inspector, "廊桥顶点编辑")
+		_detail_mode_button(inspector, "模式：标注结合点", PCGBuildingPlanEditor.InteractionMode.CONNECTOR)
+		_detail_mode_button(inspector, "模式：桥节点编辑", PCGBuildingPlanEditor.InteractionMode.BRIDGE_NODE)
+		var node_ops := HBoxContainer.new()
+		node_ops.add_theme_constant_override("separation", 6)
+		inspector.add_child(node_ops)
+		_detail_mode_button(node_ops, "增加节点", PCGBuildingPlanEditor.InteractionMode.BRIDGE_ADD)
+		_detail_mode_button(node_ops, "减少节点", PCGBuildingPlanEditor.InteractionMode.BRIDGE_REMOVE)
+		detail_connector_floor_spin = _spin_row(inspector, "结合点楼层", 0.0, 11.0, 1.0)
+		detail_connector_floor_spin.value_changed.connect(_on_connector_floor_changed)
+		detail_tension_spin = _spin_row(inspector, "转弯强度", 0.0, 3.0, 0.05)
+		detail_tension_spin.value_changed.connect(_on_tension_changed)
+		detail_node_height_spin = _spin_row(inspector, "桥面高度（米）", 0.0, 40.0, 0.05)
+		detail_node_height_spin.value_changed.connect(_on_node_height_changed)
+		detail_regenerate_bridge_button = _button(inspector, "重新生成选中廊桥", _regenerate_selected_bridge)
+		detail_delete_bridge_button = _button(inspector, "删除选中廊桥", _delete_selected_bridge)
 		var hint := Label.new()
 		hint.text = "滚轮以光标为中心缩放；拖动空白、右键或中键平移。与原顶视图共享编辑数据。"
 		content.add_child(hint)
+		var actions := GridContainer.new()
+		actions.columns = 3
+		actions.add_theme_constant_override("h_separation", 8)
+		actions.add_theme_constant_override("v_separation", 8)
+		content.add_child(actions)
+		_button(actions, "新增面岛", _add_footprint).size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		_button(actions, "循环切分", _split_selected).size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		detail_fusion_button = _button(actions, "融合选中建筑", _fuse_selected)
+		detail_fusion_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		detail_separate_button = _button(actions, "分离融合建筑", _separate_selected)
+		detail_separate_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		_button(actions, "删除选中面岛", _delete_selected).size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		_button(actions, "轮廓节点编辑", func(): _set_editor_mode(
+			PCGBuildingPlanEditor.InteractionMode.FOOTPRINT,
+			"轮廓节点编辑：独立面岛或复合建筑来源分区均可拖动顶点。")).size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	detail_plan_editor.set_plan(plan)
 	detail_plan_editor.set_selection(selected_ids, selected_id)
 	detail_plan_editor.set_interaction_mode(plan_editor.interaction_mode)
 	detail_plan_editor.selected_bridge_id = plan_editor.selected_bridge_id
 	detail_plan_editor.selected_node_index = plan_editor.selected_node_index
 	detail_plan_editor.fit_to_content()
+	_set_editor_mode(plan_editor.interaction_mode, status_label.text)
+	_update_node_editor()
+	_update_inspector()
+	_update_fusion_button()
 	detail_window.show()
-	status_label.text = "已打开独立细节窗口；两个视图共享同一平面与编辑历史。"
+	status_label.text = "已打开独立细节窗口；两个视图共享平面、操作按钮与编辑历史。"
+
+func _on_detail_edit_shortcut(event: InputEvent) -> void:
+	_input(event)
+
+func _make_fusion_mode_option() -> OptionButton:
+	var option := OptionButton.new()
+	option.add_item("保留顶部差（默认）", 0)
+	option.add_item("统一为最高楼层", 1)
+	option.selected = fusion_height_mode
+	option.focus_mode = Control.FOCUS_NONE
+	option.tooltip_text = "仅影响下次融合；保留顶部差，或将所有来源分区统一为最高楼层。"
+	option.item_selected.connect(_on_fusion_mode_selected)
+	return option
+
+func _on_fusion_mode_selected(index: int) -> void:
+	fusion_height_mode = clampi(index, 0, 1)
+	if fusion_mode_option != null:
+		fusion_mode_option.selected = fusion_height_mode
+	if detail_fusion_mode_option != null:
+		detail_fusion_mode_option.selected = fusion_height_mode
+	status_label.text = "下次融合将统一所有来源分区为最高楼层。" if fusion_height_mode == 1 else "下次融合将保留各来源分区的顶部差。"
+
+func _detail_mode_button(parent: Container, text: String, mode: int) -> Button:
+	var button := _button(parent, text, func(): _set_editor_mode(mode, "%s：与主窗口和独立顶视图共享编辑状态。" % text))
+	button.toggle_mode = true
+	button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_detail_mode_buttons[mode] = button
+	return button
 
 func _on_detail_zoom_changed(value: float) -> void:
 	if detail_zoom_label != null:
@@ -499,6 +642,8 @@ func _sync_plan() -> bool:
 	return true
 
 func _rebuild_building(id: StringName) -> bool:
+	if id == _interior_preview_id:
+		_exit_interior_preview()
 	var footprint := plan.get_footprint(id)
 	if footprint == null:
 		return false
@@ -576,6 +721,16 @@ func _set_editor_mode(mode: int, hint: String) -> void:
 				PCGBuildingPlanEditor.InteractionMode.BRIDGE_REMOVE]:
 			highlighted = true
 		_mode_buttons[known].set_pressed_no_signal(highlighted)
+	if detail_footprint_tab_button != null:
+		detail_footprint_tab_button.set_pressed_no_signal(mode == PCGBuildingPlanEditor.InteractionMode.FOOTPRINT)
+		detail_skybridge_tab_button.set_pressed_no_signal(mode != PCGBuildingPlanEditor.InteractionMode.FOOTPRINT)
+		detail_footprint_tab_button.modulate = Color.WHITE if mode == PCGBuildingPlanEditor.InteractionMode.FOOTPRINT else Color(0.55, 0.55, 0.55)
+		detail_skybridge_tab_button.modulate = Color.WHITE if mode != PCGBuildingPlanEditor.InteractionMode.FOOTPRINT else Color(0.55, 0.55, 0.55)
+	for known in _detail_mode_buttons:
+		var highlighted: bool = known == mode or (known == PCGBuildingPlanEditor.InteractionMode.BRIDGE_NODE and mode in [
+			PCGBuildingPlanEditor.InteractionMode.BRIDGE_ADD, PCGBuildingPlanEditor.InteractionMode.BRIDGE_REMOVE])
+		_detail_mode_buttons[known].set_pressed_no_signal(highlighted)
+		_detail_mode_buttons[known].modulate = Color.WHITE if highlighted else Color(0.55, 0.55, 0.55)
 	plan_editor.set_interaction_mode(mode)
 	if detail_plan_editor != null:
 		detail_plan_editor.set_interaction_mode(mode)
@@ -609,6 +764,8 @@ func _on_connector_selected(connector_id: StringName) -> void:
 	if connector == null:
 		return
 	connector_floor_spin.set_value_no_signal(connector.floor)
+	if detail_connector_floor_spin != null:
+		detail_connector_floor_spin.set_value_no_signal(connector.floor)
 	status_label.text = "已选中结合点 %s（%s · F%d）；修改“结合点楼层”即可调整其高度。" % [
 		connector.id, connector.building_id, connector.floor]
 
@@ -619,6 +776,8 @@ func _on_connector_floor_changed(value: float) -> void:
 	var floor := _apply_connector_floor(connector, int(value))
 	if floor >= 0:
 		connector_floor_spin.set_value_no_signal(floor)
+		if detail_connector_floor_spin != null:
+			detail_connector_floor_spin.set_value_no_signal(floor)
 
 # 写回结合点楼层并联动已连接廊桥端点；返回实际生效楼层（失败返回 -1）。
 func _apply_connector_floor(connector: PCGSkybridgeConnector, floor_value: int) -> int:
@@ -985,6 +1144,9 @@ func _on_node_height_changed(value: float) -> void:
 				selected_connector_id = connector.id
 				connector_floor_spin.set_value_no_signal(floor)
 				node_height_spin.set_value_no_signal(floor * footprint.floor_height)
+				if detail_connector_floor_spin != null:
+					detail_connector_floor_spin.set_value_no_signal(floor)
+					detail_node_height_spin.set_value_no_signal(floor * footprint.floor_height)
 				return
 	var before := _bridge_snapshot(bridge)
 	var position: Vector3 = bridge.nodes[index].get("position", Vector3.ZERO)
@@ -1006,11 +1168,19 @@ func _update_node_editor() -> void:
 	var enabled := bridge != null and selected_node_index >= 0
 	tension_spin.editable = enabled
 	node_height_spin.editable = enabled
+	if detail_tension_spin != null:
+		detail_tension_spin.editable = enabled
+		detail_node_height_spin.editable = enabled
+		detail_regenerate_bridge_button.disabled = bridge == null
+		detail_delete_bridge_button.disabled = bridge == null
 	if not enabled:
 		return
 	tension_spin.set_value_no_signal(bridge.node_tension(selected_node_index))
 	var position: Vector3 = bridge.nodes[selected_node_index].get("position", Vector3.ZERO)
 	node_height_spin.set_value_no_signal(position.y)
+	if detail_tension_spin != null:
+		detail_tension_spin.set_value_no_signal(tension_spin.value)
+		detail_node_height_spin.set_value_no_signal(position.y)
 
 func _repair_selected() -> void:
 	var footprint := plan.get_footprint(selected_id)
@@ -1022,7 +1192,97 @@ func _repair_selected() -> void:
 		var rejected := int(building.get_meta("rejected_decorations", 0))
 		status_label.text = "已修复选中建筑：重排门窗并避开占用冲突；阻止 %d 处立面组件放置。" % rejected
 
+func _toggle_interior_preview() -> void:
+	if not _interior_preview_id.is_empty():
+		_exit_interior_preview()
+		return
+	var footprint := plan.get_footprint(selected_id)
+	if footprint == null or selected_ids.size() != 1 or not building_nodes.has(selected_id):
+		status_label.text = "请先选中一栋建筑，再进入内部结构查看。"
+		return
+	var building: Node3D = building_nodes[selected_id]
+	if building.get_node_or_null("InteriorStructure") == null:
+		var interior := InteriorGen.new().build([footprint])
+		building.add_child(interior["root"])
+	_interior_preview_id = selected_id
+	_interior_camera_backup = {
+		"projection": camera.projection, "size": camera.size,
+		"target": camera_target, "yaw": camera_yaw, "pitch": camera_pitch,
+		"distance": camera_distance, "gizmos": gizmos.visible,
+	}
+	for id in building_nodes:
+		building_nodes[id].visible = id == selected_id
+	if skybridge_root != null:
+		skybridge_root.visible = false
+	gizmos.visible = false
+	_set_exterior_transparency(building, 0.84)
+	camera.projection = Camera3D.PROJECTION_ORTHOGONAL
+	camera.size = maxf(footprint.height() * 1.25, 8.0)
+	var bounds := _polygon_bounds(footprint.normalized_polygon())
+	camera_target = Vector3(bounds.get_center().x, footprint.ground_elevation + footprint.height() * 0.5, bounds.get_center().y)
+	camera_yaw = 0.0
+	camera_pitch = 0.0
+	camera_distance = maxf(20.0, footprint.height() * 1.5)
+	_update_camera()
+	_update_inspector()
+	status_label.text = "内部结构侧视：外墙与附着组件半透明，楼板、柱网和台阶实体显示；点击底部按钮退出。"
+
+func _exit_interior_preview() -> void:
+	if _interior_preview_id.is_empty():
+		return
+	if building_nodes.has(_interior_preview_id):
+		_set_exterior_transparency(building_nodes[_interior_preview_id], 0.0)
+	for building in building_nodes.values():
+		building.visible = true
+	if skybridge_root != null:
+		skybridge_root.visible = true
+	camera.projection = int(_interior_camera_backup.get("projection", Camera3D.PROJECTION_PERSPECTIVE))
+	camera.size = float(_interior_camera_backup.get("size", 20.0))
+	camera_target = _interior_camera_backup.get("target", camera_target)
+	camera_yaw = float(_interior_camera_backup.get("yaw", camera_yaw))
+	camera_pitch = float(_interior_camera_backup.get("pitch", camera_pitch))
+	camera_distance = float(_interior_camera_backup.get("distance", camera_distance))
+	gizmos.visible = bool(_interior_camera_backup.get("gizmos", true))
+	_interior_preview_id = &""
+	_interior_camera_backup.clear()
+	_update_camera()
+	_update_inspector()
+	status_label.text = "已恢复建筑外观和原相机视角。"
+
+func _set_exterior_transparency(node: Node, value: float) -> void:
+	if node.name == "InteriorStructure":
+		return
+	if node is MeshInstance3D:
+		var id := node.get_instance_id()
+		if value > 0.0:
+			if _interior_transparent_material == null:
+				_interior_transparent_material = StandardMaterial3D.new()
+				_interior_transparent_material.albedo_color = Color(0.72, 0.84, 0.88, 0.16)
+				_interior_transparent_material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+				_interior_transparent_material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+				_interior_transparent_material.cull_mode = BaseMaterial3D.CULL_DISABLED
+			if not _interior_material_backup.has(id):
+				var surfaces: Array = []
+				for surface in node.mesh.get_surface_count():
+					surfaces.append(node.get_surface_override_material(surface))
+				_interior_material_backup[id] = {"override": node.material_override, "surfaces": surfaces}
+			node.material_override = _interior_transparent_material
+			for surface in node.mesh.get_surface_count():
+				node.set_surface_override_material(surface, _interior_transparent_material)
+		elif _interior_material_backup.has(id):
+			var backup: Dictionary = _interior_material_backup[id]
+			node.material_override = backup["override"]
+			for surface in backup["surfaces"].size():
+				node.set_surface_override_material(surface, backup["surfaces"][surface])
+			_interior_material_backup.erase(id)
+	for child in node.get_children():
+		_set_exterior_transparency(child, value)
+
 func _select_footprint(id: StringName, additive: bool = false) -> void:
+	if not _interior_preview_id.is_empty() and (additive or id != _interior_preview_id):
+		_exit_interior_preview()
+	if additive or id != selected_id:
+		selected_section_id = &""
 	if additive:
 		if selected_ids.has(id):
 			selected_ids.erase(id)
@@ -1038,27 +1298,73 @@ func _select_footprint(id: StringName, additive: bool = false) -> void:
 	_update_inspector()
 	_update_fusion_button()
 
+func _on_section_selected(id: StringName) -> void:
+	selected_section_id = id
+	plan_editor.selected_section_id = id
+	if detail_plan_editor != null:
+		detail_plan_editor.selected_section_id = id
+	plan_editor.queue_redraw()
+	if detail_plan_editor != null:
+		detail_plan_editor.queue_redraw()
+
 func _update_inspector() -> void:
 	var footprint := plan.get_footprint(selected_id)
 	var enabled := footprint != null
+	var composite := enabled and footprint.is_fused()
+	var guarded: Array[SpinBox] = [floors_spin, floor_height_spin, seed_spin,
+		detail_floors_spin, detail_floor_height_spin, detail_seed_spin]
+	for spin in guarded:
+		if spin != null:
+			spin.set_block_signals(true)
 	floors_spin.editable = enabled
-	floor_height_spin.editable = enabled
-	seed_spin.editable = enabled
+	floors_spin.min_value = footprint.minimum_floors() if composite else 1.0
+	floor_height_spin.editable = enabled and not composite
+	seed_spin.editable = enabled and not composite
+	if detail_floors_spin != null:
+		detail_floors_spin.editable = enabled
+		detail_floors_spin.min_value = floors_spin.min_value
+		detail_floor_height_spin.editable = floor_height_spin.editable
+		detail_seed_spin.editable = seed_spin.editable
 	if panel_preview_check != null:
-		panel_preview_check.disabled = not enabled
-		panel_width_spin.editable = enabled
-		fuse_panels_button.disabled = not enabled or footprint.wall_panels_fused
+		panel_preview_check.disabled = not enabled or composite
+		panel_width_spin.editable = enabled and not composite
+		fuse_panels_button.disabled = not enabled or composite or footprint.wall_panels_fused
+	interior_button.disabled = not enabled or selected_ids.size() != 1
+	interior_button.text = "退出内部结构查看" if not _interior_preview_id.is_empty() else "内部结构生成 / 侧视查看"
 	if not enabled:
 		selected_label.text = "未选择建筑"
+		if detail_selected_label != null:
+			detail_selected_label.text = selected_label.text
 		_last_param_snapshot = {}
+		for spin in guarded:
+			if spin != null:
+				spin.set_block_signals(false)
 		return
-	selected_label.text = "%s · %.2f m 高" % [footprint.id, footprint.height()]
+	if composite:
+		var sections: PackedStringArray = []
+		for section in footprint.fused_sections:
+			sections.append("%s: %d层 / 层高%.2fm" % [section.id, section.floors, section.floor_height])
+		var rule := "统一楼层模式，最低总楼层数 %d" if footprint.fused_uniform_floors else "总楼层数最低 %d，顶部差保持不变"
+		selected_label.text = "%s · %d个分区 · %.2fm 高\n%s\n%s" % [
+			footprint.id, footprint.fused_sections.size(), footprint.height(),
+			"\n".join(sections), rule % footprint.minimum_floors()]
+	else:
+		selected_label.text = "%s · %.2f m 高" % [footprint.id, footprint.height()]
+	if detail_selected_label != null:
+		detail_selected_label.text = selected_label.text
 	floors_spin.set_value_no_signal(footprint.floors)
 	floor_height_spin.set_value_no_signal(footprint.floor_height)
 	seed_spin.set_value_no_signal(footprint.seed)
+	if detail_floors_spin != null:
+		detail_floors_spin.set_value_no_signal(footprint.floors)
+		detail_floor_height_spin.set_value_no_signal(footprint.floor_height)
+		detail_seed_spin.set_value_no_signal(footprint.seed)
 	panel_preview_check.set_pressed_no_signal(not footprint.wall_panels_fused)
 	panel_width_spin.set_value_no_signal(footprint.wall_panel_width)
 	_last_param_snapshot = _footprint_snapshot(footprint)
+	for spin in guarded:
+		if spin != null:
+			spin.set_block_signals(false)
 
 func _update_stats() -> void:
 	if stats_label == null:
@@ -1101,6 +1407,11 @@ func _on_building_moved(id: StringName, delta: Vector2) -> void:
 	for index in polygon.size():
 		polygon[index] += delta
 	footprint.polygon = polygon
+	for section in footprint.fused_sections:
+		var section_polygon: PackedVector2Array = section.polygon.duplicate()
+		for index in section_polygon.size():
+			section_polygon[index] += delta
+		section.polygon = section_polygon
 	_sync_plan()
 	status_label.text = "建筑已平移 %.2f, %.2f m；主体与连接关系已同步。" % [delta.x, delta.y]
 
@@ -1111,13 +1422,37 @@ func _on_building_move_finished(id: StringName) -> void:
 
 func _on_vertex_drag_started(id: StringName) -> void:
 	_select_footprint(id)
+	_vertex_edit_valid = true
 	_drag_before = _footprint_snapshot(plan.get_footprint(id))
 
 func _on_plan_edited(id: StringName) -> void:
+	var footprint := plan.get_footprint(id)
+	if footprint != null and footprint.is_fused() and not _refresh_fused_outline(footprint):
+		_vertex_edit_valid = false
+		session.restore_footprint(id, _drag_before)
+		_sync_plan()
+		status_label.text = "分区变形后必须保持轮廓相交或相接；已恢复拖动前状态。"
+		return
 	_rebuild_building(id)
 	_update_inspector()
 
+func _refresh_fused_outline(footprint: PCGBuildingFootprint) -> bool:
+	if footprint.fused_sections.size() < 2:
+		return false
+	var primary: PackedVector2Array = footprint.fused_sections[0].normalized_polygon()
+	var others: Array = []
+	for index in range(1, footprint.fused_sections.size()):
+		others.append(footprint.fused_sections[index].normalized_polygon())
+	if not FootprintGeometryOps.can_fuse(primary, others):
+		return false
+	footprint.polygon = FootprintGeometryOps.fuse(primary, others)
+	return footprint.validation_errors().is_empty()
+
 func _on_vertex_drag_finished(id: StringName) -> void:
+	if not _vertex_edit_valid:
+		_vertex_edit_valid = true
+		_drag_before = {}
+		return
 	var after := _footprint_snapshot(plan.get_footprint(id))
 	_register_footprint_action("编辑平面顶点", id, _drag_before, after, &"drag_vertex:%s" % id)
 	_drag_before = {}
@@ -1160,8 +1495,18 @@ func _change_parameter(property: StringName, value: Variant) -> void:
 	var footprint := plan.get_footprint(selected_id)
 	if footprint == null:
 		return
+	if footprint.is_fused() and property in [&"floor_height", &"seed", &"wall_panel_width", &"wall_panels_fused"]:
+		status_label.text = "复合建筑按来源分区保留层高、种子和墙板设置；总楼层数可统一调整。"
+		return
 	var before := _last_param_snapshot.duplicate(true)
-	footprint.set(property, value)
+	var before_digest := PCGCanonicalSerializer.hash_document(footprint.semantic_data())
+	if property == &"floors" and footprint.is_fused():
+		footprint.set_fused_floors(int(value))
+	else:
+		footprint.set(property, value)
+	if before_digest == PCGCanonicalSerializer.hash_document(footprint.semantic_data()):
+		_update_inspector()
+		return
 	var after := _footprint_snapshot(footprint)
 	_register_footprint_action("修改建筑参数", selected_id, before, after, &"param:%s:%s" % [selected_id, property])
 	_last_param_snapshot = after
@@ -1224,18 +1569,32 @@ func _fuse_selected() -> void:
 			status_label.text = "%s 仍有廊桥结合点；请先移除连接，再融合。" % id
 			return
 		targets.append(item)
+	var before := _plan_snapshot()
 	var footprint := plan.get_footprint(selected_id)
 	var others: Array = []
-	var removed: Array[StringName] = []
-	for other in targets:
-		if other.id == footprint.id:
-			continue
-		others.append(other.normalized_polygon())
-		footprint.floors = maxi(footprint.floors, other.floors)
-		removed.append(other.id)
-	var merged := FootprintGeometryOps.fuse(footprint.normalized_polygon(), others)
-	var before := _plan_snapshot()
-	footprint.polygon = merged
+	var sections: Array[PCGBuildingFootprint] = []
+	for target in targets:
+		if target.id != footprint.id:
+			others.append(target.normalized_polygon())
+		if target.is_fused():
+			for section in target.fused_sections:
+				sections.append(section.duplicate(true) as PCGBuildingFootprint)
+		else:
+			sections.append(target.duplicate(true) as PCGBuildingFootprint)
+	var top_floors := 1
+	var lowest_floors := sections[0].floors
+	for section in sections:
+		top_floors = maxi(top_floors, section.floors)
+		lowest_floors = mini(lowest_floors, section.floors)
+	var offsets := PackedInt32Array()
+	footprint.fused_uniform_floors = fusion_height_mode == 1
+	for section in sections:
+		offsets.append(0 if footprint.fused_uniform_floors else top_floors - section.floors)
+	footprint.polygon = FootprintGeometryOps.fuse(footprint.normalized_polygon(), others)
+	footprint.fused_sections = sections
+	footprint.fused_floor_offsets = offsets
+	footprint.fused_min_floors = 1 if footprint.fused_uniform_floors else top_floors - lowest_floors + 1
+	footprint.set_fused_floors(top_floors)
 	for other in targets:
 		if other.id != footprint.id:
 			plan.footprints.erase(other)
@@ -1243,7 +1602,28 @@ func _fuse_selected() -> void:
 	_sync_plan()
 	_select_footprint(footprint.id)
 	_register_plan_action("融合选中建筑", before, _plan_snapshot())
-	status_label.text = "已融合 %d 栋建筑到 %s；可继续平移、切分或撤销。" % [removed.size() + 1, footprint.id]
+	status_label.text = "已按统一楼层融合 %d 个分区到 %s；所有分区均为 %d 层，可整体调整或撤销。" % [sections.size(), footprint.id, footprint.floors] if footprint.fused_uniform_floors else "已融合 %d 个分区到 %s；保留原顶部差、层高、门窗布局与内部标高，可整体调整楼层或撤销。" % [sections.size(), footprint.id]
+
+func _separate_selected() -> void:
+	var footprint := plan.get_footprint(selected_id)
+	if footprint == null or not footprint.is_fused():
+		status_label.text = "请先选中一个已融合建筑，再执行分离。"
+		return
+	if not plan.connectors_for_building(selected_id).is_empty():
+		status_label.text = "%s 仍有廊桥结合点；请先移除连接，再分离。" % selected_id
+		return
+	var before := _plan_snapshot()
+	var index := plan.footprints.find(footprint)
+	var restored: Array[PCGBuildingFootprint] = []
+	for section in footprint.fused_sections:
+		restored.append(section.duplicate(true) as PCGBuildingFootprint)
+	plan.footprints.remove_at(index)
+	for offset in restored.size():
+		plan.footprints.insert(index + offset, restored[offset])
+	_sync_plan()
+	_select_footprint(restored[0].id)
+	_register_plan_action("分离融合建筑", before, _plan_snapshot())
+	status_label.text = "已将复合建筑分离为 %d 栋独立建筑；各分区参数与立面布局保持不变，可撤销。" % restored.size()
 
 func _can_fuse_selection() -> bool:
 	if selected_ids.size() < 2:
@@ -1264,12 +1644,22 @@ func _can_fuse_selection() -> bool:
 func _update_fusion_button() -> void:
 	if fusion_button == null:
 		return
-	fusion_button.disabled = not _can_fuse_selection()
-	fusion_button.tooltip_text = "选择至少两栋相交或相接的建筑后可用。" if fusion_button.disabled else "融合当前选中的建筑，可撤销。"
+	var can_fuse := _can_fuse_selection()
+	fusion_button.disabled = not can_fuse
+	fusion_button.tooltip_text = "选择至少两栋相交或相接的建筑后可用。" if not can_fuse else "融合当前选中的建筑，可撤销。"
+	var footprint := plan.get_footprint(selected_id)
+	var cannot_separate := selected_ids.size() != 1 or footprint == null or not footprint.is_fused()
+	separate_button.disabled = cannot_separate
+	if detail_fusion_button != null:
+		detail_fusion_button.disabled = not can_fuse
+		detail_separate_button.disabled = cannot_separate
 
 func _split_selected() -> void:
 	var footprint := plan.get_footprint(selected_id)
 	if footprint == null:
+		return
+	if footprint.is_fused():
+		_split_fused_section(footprint)
 		return
 	if not plan.connectors_for_building(selected_id).is_empty():
 		status_label.text = "%s 仍有廊桥结合点；切分会改变立面边序号，请先移除连接，再切分。" % selected_id
@@ -1294,6 +1684,47 @@ func _split_selected() -> void:
 	_select_footprint(addition.id)
 	_register_plan_action("切分面岛", before, _plan_snapshot())
 	status_label.text = "已沿中心轴切分为两个独立面岛，原有 ID 保留给第一部分。"
+
+func _split_fused_section(footprint: PCGBuildingFootprint) -> void:
+	if not plan.connectors_for_building(footprint.id).is_empty():
+		status_label.text = "%s 仍有廊桥结合点；请先移除连接，再切分。" % footprint.id
+		return
+	var section: PCGBuildingFootprint = null
+	for candidate in footprint.fused_sections:
+		if candidate.id == selected_section_id:
+			section = candidate
+			break
+	if section == null:
+		status_label.text = "请先在复合建筑内点击需要切分的来源分区或其中一个顶点。"
+		return
+	var parts := FootprintGeometryOps.split_centered(section.normalized_polygon())
+	var first: PackedVector2Array = parts["first"]
+	var second: PackedVector2Array = parts["second"]
+	if first.is_empty() or second.is_empty():
+		status_label.text = "当前来源分区无法沿中心轴切分，请先调整轮廓。"
+		return
+	var before := _plan_snapshot()
+	var index := footprint.fused_sections.find(section)
+	var addition := section.duplicate(true) as PCGBuildingFootprint
+	addition.id = &"%s_b" % section.id
+	var suffix := 2
+	while plan.get_footprint(addition.id) != null or footprint.fused_sections.any(func(item): return item.id == addition.id):
+		addition.id = &"%s_b%d" % [section.id, suffix]
+		suffix += 1
+	section.polygon = first
+	addition.polygon = second
+	footprint.fused_sections.insert(index + 1, addition)
+	footprint.fused_floor_offsets.insert(index + 1, footprint.fused_floor_offsets[index])
+	if not _refresh_fused_outline(footprint):
+		session.restore(before)
+		_sync_plan()
+		status_label.text = "切分后无法保持连续复合轮廓，已恢复原状态。"
+		return
+	_sync_plan()
+	_select_footprint(footprint.id)
+	_on_section_selected(addition.id)
+	_register_plan_action("切分融合分区", before, _plan_snapshot())
+	status_label.text = "已将 %s 切分为两个来源分区；其余分区、楼层模式和立面参数保持不变。" % section.id
 
 func _delete_selected() -> void:
 	var footprint := plan.get_footprint(selected_id)
@@ -1324,12 +1755,19 @@ func _delete_selected() -> void:
 func _footprint_snapshot(footprint: PCGBuildingFootprint) -> Dictionary:
 	if footprint == null:
 		return {}
+	var sections: Array = []
+	for section in footprint.fused_sections:
+		sections.append(section.duplicate(true))
 	return {
 		"polygon": footprint.polygon.duplicate(), "floors": footprint.floors,
 		"floor_height": footprint.floor_height, "seed": footprint.seed,
 		"wall_color": footprint.wall_color, "wall_material_id": footprint.wall_material_id,
 		"wall_panel_width": footprint.wall_panel_width,
 		"wall_panels_fused": footprint.wall_panels_fused,
+		"fused_sections": sections,
+		"fused_floor_offsets": Array(footprint.fused_floor_offsets),
+		"fused_min_floors": footprint.fused_min_floors,
+		"fused_uniform_floors": footprint.fused_uniform_floors,
 	}
 
 func _register_footprint_action(name: String, id: StringName, before: Dictionary, after: Dictionary, merge_key: StringName = &"") -> void:

@@ -4,6 +4,15 @@ extends RefCounted
 
 const MeshBuildUtil = preload("res://addons/pcg_shared/mesh_build_util.gd")
 
+class GeometryBuffers extends RefCounted:
+	var vertices := PackedVector3Array()
+	var normals := PackedVector3Array()
+	var uvs := PackedVector2Array()
+	var indices := PackedInt32Array()
+
+	func mesh() -> ArrayMesh:
+		return MeshBuildUtil.mesh(vertices, normals, uvs, indices)
+
 static func component(definition) -> ArrayMesh:
 	match definition.geometry:
 		definition.Geometry.FRAME:
@@ -92,6 +101,7 @@ static func extrude(polygon: PackedVector2Array, height: float, openings: Array 
 	var normals := PackedVector3Array()
 	var uvs := PackedVector2Array()
 	var indices := PackedInt32Array()
+	var transparent := {"points": {}}
 	var by_edge := _openings_by_edge(polygon.size(), openings)
 	var global_y_cuts: Array[float] = [0.0, height]
 	for opening in openings:
@@ -109,7 +119,7 @@ static func extrude(polygon: PackedVector2Array, height: float, openings: Array 
 		var outward := Vector3(edge.y, 0.0, -edge.x).normalized()
 		_add_opening_wall(vertices, normals, uvs, indices,
 			Vector3(a.x, 0.0, a.y), Vector3(edge.x / length, 0.0, edge.y / length),
-			length, outward, height, by_edge.get(index, []), global_y_cuts)
+			length, outward, height, by_edge.get(index, []), global_y_cuts, transparent)
 	var cap_polygon := polygon
 	var triangles: PackedInt32Array
 	if openings.is_empty():
@@ -119,7 +129,98 @@ static func extrude(polygon: PackedVector2Array, height: float, openings: Array 
 		cap_polygon = _augmented_cap_polygon(polygon, by_edge)
 		triangles = Geometry2D.triangulate_polygon(cap_polygon)
 	_add_caps(vertices, normals, uvs, indices, cap_polygon, triangles, height)
-	return MeshBuildUtil.mesh(vertices, normals, uvs, indices)
+	var colors := PackedColorArray()
+	colors.resize(vertices.size())
+	for index in vertices.size():
+		colors[index] = Color(1.0, 1.0, 1.0, 0.0) if transparent["points"].has(_position_key(vertices[index])) else Color.WHITE
+	return MeshBuildUtil.mesh(vertices, normals, uvs, indices, colors)
+
+static func thick_shell(polygon: PackedVector2Array, height: float, thickness: float, openings: Array = []) -> Dictionary:
+	var inner_parts := Geometry2D.offset_polygon(polygon, -thickness, Geometry2D.JOIN_MITER)
+	if thickness <= 0.0 or inner_parts.size() != 1:
+		return {"errors": PackedStringArray(["当前轮廓无法生成连续内墙；请增加建筑局部宽度。"])}
+	var inner: PackedVector2Array = inner_parts[0]
+	if inner.size() != polygon.size() or absf(PCGBuildingFootprint.signed_area(inner)) < 0.05:
+		return {"errors": PackedStringArray(["当前轮廓的内墙转角或净空过于复杂，无法保持连续厚墙。"])}
+	if PCGBuildingFootprint.signed_area(inner) < 0.0:
+		inner.reverse()
+	var outer := GeometryBuffers.new()
+	var interior := GeometryBuffers.new()
+	var details := GeometryBuffers.new()
+	var by_edge := _openings_by_edge(polygon.size(), openings)
+	var global_y_cuts: Array[float] = [0.0, height]
+	for opening in openings:
+		global_y_cuts.append(clampf(float(opening.get("y0", 0.0)), 0.0, height))
+		global_y_cuts.append(clampf(float(opening.get("y1", 0.0)), 0.0, height))
+	global_y_cuts = _unique_sorted(global_y_cuts)
+	for index in polygon.size():
+		var next := (index + 1) % polygon.size()
+		var a := polygon[index]
+		var b := polygon[next]
+		var inner_a := _nearest_vertex(inner, a)
+		var inner_b := _nearest_vertex(inner, b)
+		var edge := b - a
+		var length := edge.length()
+		if length <= 0.0001:
+			continue
+		var dir := Vector3(edge.x / length, 0.0, edge.y / length)
+		var outward := Vector3(edge.y, 0.0, -edge.x).normalized()
+		var edge_openings: Array = by_edge.get(index, [])
+		_add_opening_wall(outer.vertices, outer.normals, outer.uvs, outer.indices,
+			Vector3(a.x, 0.0, a.y), dir, length, outward, height, edge_openings, global_y_cuts, {}, true)
+		var inner_openings: Array = []
+		var inner_shift := (a - inner_a).dot(Vector2(dir.x, dir.z))
+		for opening in edge_openings:
+			var inner_opening: Dictionary = opening.duplicate()
+			inner_opening["s0"] = float(opening["s0"]) + inner_shift
+			inner_opening["s1"] = float(opening["s1"]) + inner_shift
+			inner_openings.append(inner_opening)
+		_add_opening_wall(interior.vertices, interior.normals, interior.uvs, interior.indices,
+			Vector3(inner_a.x, 0.0, inner_a.y), dir, inner_a.distance_to(inner_b), -outward,
+			height, inner_openings, global_y_cuts, {}, true)
+		var cuts: Array[float] = [0.0, length]
+		for opening in edge_openings:
+			cuts.append(clampf(float(opening["s0"]), 0.0, length))
+			cuts.append(clampf(float(opening["s1"]), 0.0, length))
+		cuts = _unique_sorted(cuts)
+		for opening in edge_openings:
+			_add_tunnel(details.vertices, details.normals, details.uvs, details.indices,
+				Vector3(a.x, 0.0, a.y), dir, outward,
+				clampf(float(opening["s0"]), 0.0, length), clampf(float(opening["s1"]), 0.0, length),
+				clampf(float(opening["y0"]), 0.0, height), clampf(float(opening["y1"]), 0.0, height),
+				thickness, bool(opening.get("close_left", true)), bool(opening.get("close_right", true)),
+				{}, global_y_cuts, cuts, false)
+		for level in [0.0, height]:
+			for column in cuts.size() - 1:
+				var sa := cuts[column]
+				var sb := cuts[column + 1]
+				var outer_point_a := Vector3(a.x, 0.0, a.y) + dir * sa
+				var outer_point_b := Vector3(a.x, 0.0, a.y) + dir * sb
+				outer_point_a.y = level
+				outer_point_b.y = level
+				var inside_a2 := inner_a if is_zero_approx(sa) else (inner_b if is_equal_approx(sa, length) else inner_a + Vector2(dir.x, dir.z) * (sa + inner_shift))
+				var inside_b2 := inner_a if is_zero_approx(sb) else (inner_b if is_equal_approx(sb, length) else inner_a + Vector2(dir.x, dir.z) * (sb + inner_shift))
+				var inner_point_a := Vector3(inside_a2.x, level, inside_a2.y)
+				var inner_point_b := Vector3(inside_b2.x, level, inside_b2.y)
+				if level == 0.0:
+					MeshBuildUtil.add_face(details.vertices, details.normals, details.uvs, details.indices,
+						PackedVector3Array([inner_point_a, inner_point_b, outer_point_b, outer_point_a]), Vector3.DOWN,
+						PackedVector2Array([inner_a, inner_b, b, a]))
+				else:
+					MeshBuildUtil.add_face(details.vertices, details.normals, details.uvs, details.indices,
+						PackedVector3Array([outer_point_a, outer_point_b, inner_point_b, inner_point_a]), Vector3.UP,
+						PackedVector2Array([a, b, inner_b, inner_a]))
+	var outer_mesh := outer.mesh()
+	var inner_mesh := interior.mesh()
+	var detail_mesh := details.mesh()
+	var tool := SurfaceTool.new()
+	tool.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for part in [outer_mesh, inner_mesh, detail_mesh]:
+		tool.append_from(part, 0, Transform3D.IDENTITY)
+	return {
+		"errors": PackedStringArray(), "outer": outer_mesh, "inner": inner_mesh,
+		"details": detail_mesh, "combined": tool.commit(), "thickness": thickness,
+	}
 
 # 整栋屋顶/地面盖板（不含墙面）：分片显示模式用它保持整体外观封闭。
 static func caps(polygon: PackedVector2Array, height: float, openings: Array = []) -> ArrayMesh:
@@ -203,7 +304,7 @@ static func _add_caps(vertices: PackedVector3Array, normals: PackedVector3Array,
 static func _add_opening_wall(vertices: PackedVector3Array, normals: PackedVector3Array,
 			uvs: PackedVector2Array, indices: PackedInt32Array,
 			base: Vector3, dir: Vector3, length: float, outward: Vector3, height: float,
-			openings: Array, global_y_cuts: Array[float]) -> void:
+			openings: Array, global_y_cuts: Array[float], transparent: Dictionary = {}, wall_only: bool = false) -> void:
 	var sorted: Array = openings.duplicate()
 	sorted.sort_custom(func(x, y): return float(x["s0"]) < float(y["s0"]))
 	# 该边所有洞口的 s 切点对全部高度带生效，保证相邻带的水平接缝棱边逐段对齐。
@@ -233,15 +334,17 @@ static func _add_opening_wall(vertices: PackedVector3Array, normals: PackedVecto
 			if not hole:
 				_emit_wall_quad(vertices, normals, uvs, indices,
 					base, dir, outward, ca, cb, ya, yb)
-	for opening in sorted:
-		_add_tunnel(vertices, normals, uvs, indices,
-			base, dir, outward,
-			clampf(float(opening["s0"]), 0.0, length),
-			clampf(float(opening["s1"]), 0.0, length),
-			clampf(float(opening["y0"]), 0.0, height),
-			clampf(float(opening["y1"]), 0.0, height),
-			float(opening.get("depth", 0.45)),
-			bool(opening.get("close_left", true)), bool(opening.get("close_right", true)))
+	if not wall_only:
+		for opening in sorted:
+			_add_tunnel(vertices, normals, uvs, indices,
+				base, dir, outward,
+				clampf(float(opening["s0"]), 0.0, length),
+				clampf(float(opening["s1"]), 0.0, length),
+				clampf(float(opening["y0"]), 0.0, height),
+				clampf(float(opening["y1"]), 0.0, height),
+				float(opening.get("depth", 0.45)),
+				bool(opening.get("close_left", true)), bool(opening.get("close_right", true)),
+				transparent if bool(opening.get("open", false)) else {}, global_y_cuts, cuts)
 
 static func _emit_wall_quad(vertices: PackedVector3Array, normals: PackedVector3Array,
 			uvs: PackedVector2Array, indices: PackedInt32Array,
@@ -256,37 +359,90 @@ static func _emit_wall_quad(vertices: PackedVector3Array, normals: PackedVector3
 static func _wall_point(base: Vector3, dir: Vector3, s: float, y: float) -> Vector3:
 	return base + dir * s + Vector3.UP * y
 
+static func _position_key(point: Vector3) -> String:
+	return "%.5f|%.5f|%.5f" % [point.x, point.y, point.z]
+
+static func _nearest_vertex(polygon: PackedVector2Array, point: Vector2) -> Vector2:
+	var nearest := polygon[0]
+	var distance := nearest.distance_squared_to(point)
+	for index in range(1, polygon.size()):
+		var candidate := polygon[index].distance_squared_to(point)
+		if candidate < distance:
+			distance = candidate
+			nearest = polygon[index]
+	return nearest
+
 # 生成内凹洞道的五个内表面（地面、顶、左右侧、背板），与墙面条带共享棱边，保持封闭。
 static func _add_tunnel(vertices: PackedVector3Array, normals: PackedVector3Array,
 			uvs: PackedVector2Array, indices: PackedInt32Array,
 			base: Vector3, dir: Vector3, outward: Vector3,
 			s0: float, s1: float, y0: float, y1: float, depth: float,
-			close_left: bool = true, close_right: bool = true) -> void:
-	var f0 := _wall_point(base, dir, s0, y0)
-	var f1 := _wall_point(base, dir, s1, y0)
-	var f2 := _wall_point(base, dir, s1, y1)
-	var f3 := _wall_point(base, dir, s0, y1)
-	var b0 := f0 - outward * depth
-	var b1 := f1 - outward * depth
-	var b2 := f2 - outward * depth
-	var b3 := f3 - outward * depth
-	MeshBuildUtil.add_face(vertices, normals, uvs, indices,
-		PackedVector3Array([f0, f1, b1, b0]), Vector3.UP,
-		PackedVector2Array([Vector2(s0, 0), Vector2(s1, 0), Vector2(s1, depth), Vector2(s0, depth)]))
-	MeshBuildUtil.add_face(vertices, normals, uvs, indices,
-		PackedVector3Array([f3, b3, b2, f2]), Vector3.DOWN,
-		PackedVector2Array([Vector2(s0, 0), Vector2(s0, depth), Vector2(s1, depth), Vector2(s1, 0)]))
-	if close_left:
+			close_left: bool = true, close_right: bool = true, transparent: Dictionary = {},
+			y_cuts: Array[float] = [], s_cuts: Array[float] = [], close_back: bool = true) -> void:
+	var ys: Array[float] = [y0, y1]
+	for cut in y_cuts:
+		if cut > y0 and cut < y1:
+			ys.append(cut)
+	ys = _unique_sorted(ys)
+	var ss: Array[float] = [s0, s1]
+	for cut in s_cuts:
+		if cut > s0 and cut < s1:
+			ss.append(cut)
+	ss = _unique_sorted(ss)
+	for column in ss.size() - 1:
+		var sa := ss[column]
+		var sb := ss[column + 1]
+		var f0 := _wall_point(base, dir, sa, y0)
+		var f1 := _wall_point(base, dir, sb, y0)
+		var f2 := _wall_point(base, dir, sb, y1)
+		var f3 := _wall_point(base, dir, sa, y1)
+		var b0 := f0 - outward * depth
+		var b1 := f1 - outward * depth
+		var b2 := f2 - outward * depth
+		var b3 := f3 - outward * depth
 		MeshBuildUtil.add_face(vertices, normals, uvs, indices,
-			PackedVector3Array([f0, b0, b3, f3]), dir,
-			PackedVector2Array([Vector2(0, y0), Vector2(depth, y0), Vector2(depth, y1), Vector2(0, y1)]))
-	if close_right:
+			PackedVector3Array([f0, f1, b1, b0]), Vector3.UP,
+			PackedVector2Array([Vector2(sa, 0), Vector2(sb, 0), Vector2(sb, depth), Vector2(sa, depth)]))
 		MeshBuildUtil.add_face(vertices, normals, uvs, indices,
-			PackedVector3Array([f1, f2, b2, b1]), -dir,
-			PackedVector2Array([Vector2(0, y0), Vector2(0, y1), Vector2(depth, y1), Vector2(depth, y0)]))
-	MeshBuildUtil.add_face(vertices, normals, uvs, indices,
-		PackedVector3Array([b0, b1, b2, b3]), outward,
-		PackedVector2Array([Vector2(s0, y0), Vector2(s1, y0), Vector2(s1, y1), Vector2(s0, y1)]))
+			PackedVector3Array([f3, b3, b2, f2]), Vector3.DOWN,
+			PackedVector2Array([Vector2(sa, 0), Vector2(sa, depth), Vector2(sb, depth), Vector2(sb, 0)]))
+		for row in ys.size() - 1:
+			var ya := ys[row]
+			var yb := ys[row + 1]
+			var fa := _wall_point(base, dir, sa, ya)
+			var fb := _wall_point(base, dir, sb, ya)
+			var fa1 := _wall_point(base, dir, sa, yb)
+			var fb1 := _wall_point(base, dir, sb, yb)
+			var ba := fa - outward * depth
+			var bb := fb - outward * depth
+			var ba1 := fa1 - outward * depth
+			var bb1 := fb1 - outward * depth
+			if close_back:
+				MeshBuildUtil.add_face(vertices, normals, uvs, indices,
+					PackedVector3Array([ba, bb, bb1, ba1]), outward,
+					PackedVector2Array([Vector2(sa, ya), Vector2(sb, ya), Vector2(sb, yb), Vector2(sa, yb)]))
+			if not transparent.is_empty():
+				for point in [ba, bb, bb1, ba1]:
+					transparent["points"][_position_key(point)] = true
+	for row in ys.size() - 1:
+		var ya := ys[row]
+		var yb := ys[row + 1]
+		var lf0 := _wall_point(base, dir, s0, ya)
+		var lf1 := _wall_point(base, dir, s0, yb)
+		var rf0 := _wall_point(base, dir, s1, ya)
+		var rf1 := _wall_point(base, dir, s1, yb)
+		var lb0 := lf0 - outward * depth
+		var lb1 := lf1 - outward * depth
+		var rb0 := rf0 - outward * depth
+		var rb1 := rf1 - outward * depth
+		if close_left:
+			MeshBuildUtil.add_face(vertices, normals, uvs, indices,
+				PackedVector3Array([lf0, lb0, lb1, lf1]), dir,
+				PackedVector2Array([Vector2(0, ya), Vector2(depth, ya), Vector2(depth, yb), Vector2(0, yb)]))
+		if close_right:
+			MeshBuildUtil.add_face(vertices, normals, uvs, indices,
+				PackedVector3Array([rf0, rf1, rb1, rb0]), -dir,
+				PackedVector2Array([Vector2(0, ya), Vector2(0, yb), Vector2(depth, yb), Vector2(depth, ya)]))
 
 static func _unique_sorted(values: Array[float]) -> Array[float]:
 	var ordered: Array[float] = values.duplicate()
@@ -314,6 +470,38 @@ static func _frame(size: Vector3, width: float, door: bool) -> ArrayMesh:
 		"center": Vector3(0.0, 0.0, size.z * 0.12),
 	}])
 	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, panel.surface_get_arrays(0))
+	return mesh
+
+static func open_window(size: Vector3, width: float) -> ArrayMesh:
+	var mesh := _rect_ring(size, width)
+	var mullion := MeshBuildUtil.boxes([{
+		"size": Vector3(width * 0.45, size.y, size.z * 0.65),
+		"center": Vector3(0.0, 0.0, size.z * 0.5),
+	}])
+	var frame := SurfaceTool.new()
+	frame.begin(Mesh.PRIMITIVE_TRIANGLES)
+	frame.append_from(mesh, 0, Transform3D.IDENTITY)
+	frame.append_from(mullion, 0, Transform3D.IDENTITY)
+	mesh = frame.commit()
+	var panel_width := (size.x - width * 2.0) * 0.5
+	var panel_height := size.y - width * 2.0
+	var closed := MeshBuildUtil.boxes([{
+		"size": Vector3(panel_width, panel_height, size.z * 0.18),
+		"center": Vector3(-panel_width * 0.5, 0.0, size.z * 0.12),
+	}])
+	var basis := Basis(Vector3.UP, deg_to_rad(65.0))
+	var hinge := Vector3(size.x * 0.5 - width, 0.0, size.z * 0.12)
+	var opened := MeshBuildUtil.boxes([{
+		"size": Vector3(panel_width, panel_height, size.z * 0.18),
+		"center": hinge + basis * Vector3(-panel_width * 0.5, 0.0, 0.0),
+		"basis": basis,
+	}])
+	var accent := SurfaceTool.new()
+	accent.begin(Mesh.PRIMITIVE_TRIANGLES)
+	accent.append_from(closed, 0, Transform3D.IDENTITY)
+	accent.append_from(opened, 0, Transform3D.IDENTITY)
+	var accent_mesh := accent.commit()
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, accent_mesh.surface_get_arrays(0))
 	return mesh
 
 static func _rect_ring(size: Vector3, width: float) -> ArrayMesh:

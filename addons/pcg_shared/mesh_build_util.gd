@@ -17,13 +17,16 @@ static func boxes(parts: Array) -> ArrayMesh:
 	return surface.commit()
 
 static func mesh(vertices: PackedVector3Array, normals: PackedVector3Array,
-			uvs: PackedVector2Array, indices: PackedInt32Array) -> ArrayMesh:
+			uvs: PackedVector2Array, indices: PackedInt32Array,
+			colors: PackedColorArray = PackedColorArray()) -> ArrayMesh:
 	var arrays: Array = []
 	arrays.resize(Mesh.ARRAY_MAX)
 	arrays[Mesh.ARRAY_VERTEX] = vertices
 	arrays[Mesh.ARRAY_NORMAL] = normals
 	arrays[Mesh.ARRAY_TEX_UV] = uvs
 	arrays[Mesh.ARRAY_INDEX] = indices
+	if not colors.is_empty():
+		arrays[Mesh.ARRAY_COLOR] = colors
 	var result := ArrayMesh.new()
 	result.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
 	return result

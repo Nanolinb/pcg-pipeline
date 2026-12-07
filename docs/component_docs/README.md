@@ -28,6 +28,7 @@
 ### 核心系统
 - `building_workbench.md` — 建筑平面工作台
 - `building_generator.md` — 建筑生成器
+- `building_interior_generator.md` — 复合建筑内部结构生成器
 - `skybridge_system.md` — 廊桥连接系统
 - `pipeweaver.md` — PipeWeaver 管道工具
 - `surface_components.md` — Surface Component 编辑器插件

@@ -12,6 +12,14 @@ func _run() -> void:
 	_check(catalog.errors.is_empty(), "六份标准组件应无加载错误")
 	_check(catalog.definitions.size() == 12, "应加载十二份标准组件")
 	var inspector := PCGAssetMeshInspector.new()
+	var debug_shell: Dictionary = PCGBuildingMeshFactory.thick_shell(PackedVector2Array([
+		Vector2(-2, -2), Vector2(2, -2), Vector2(2, 2), Vector2(-2, 2),
+	]), 5.0, 0.18, [])
+	_check(inspector.inspect_mesh(debug_shell["combined"])["ok"], "无窗矩形厚墙必须封闭")
+	var debug_open: Dictionary = PCGBuildingMeshFactory.thick_shell(PackedVector2Array([
+		Vector2(-2, -2), Vector2(2, -2), Vector2(2, 2), Vector2(-2, 2),
+	]), 5.0, 0.18, [{"edge_index": 0, "s0": 1.0, "s1": 2.0, "y0": 1.0, "y1": 2.0, "depth": 0.18, "open": true}])
+	_check(inspector.inspect_mesh(debug_open["combined"])["ok"], "带贯通窗的矩形厚墙必须封闭")
 	for definition in catalog.definitions:
 		var inspection := inspector.inspect_mesh(definition.get_mesh())
 		_check(inspection["ok"], "组件 Mesh 应封闭且无退化面：%s / %s" % [definition.id, inspection["errors"]])
@@ -34,6 +42,18 @@ func _run() -> void:
 		var inspection := inspector.inspect_mesh(body.mesh)
 		_check(inspection["ok"], "挤出主体必须封闭且无退化面：%s / %s" % [building.name, inspection["errors"]])
 		_check(_signed_volume(body.mesh) < 0.0, "主体应使用 Godot 朝外绕序：%s" % building.name)
+		var interior := building.get_node_or_null("InteriorStructure") as Node3D
+		_check(interior != null and interior.get_child_count() > 0
+			and is_equal_approx(float(interior.get_child(0).get_meta("wall_inset", 0.0)), 0.18),
+			"独立建筑必须生成按墙厚内缩的楼板：%s" % building.name)
+		var outer := building.get_node_or_null("OuterWalls") as MeshInstance3D
+		var inner := building.get_node_or_null("InnerWalls") as MeshInstance3D
+		var reveals := building.get_node_or_null("WallRevealsAndCaps") as MeshInstance3D
+		_check(outer != null and inner != null and reveals != null
+			and outer.get_meta("wall_role") == &"exterior" and inner.get_meta("wall_role") == &"interior"
+			and outer.material_override != inner.material_override
+			and int(building.get_meta("open_window_count", 0)) > 0,
+			"厚墙必须拆分内外墙节点、材质角色并包含贯通开启窗洞：%s" % building.name)
 	var connector := PCGSkybridgeConnector.new()
 	connector.id = &"wall_probe"
 	connector.building_id = &"house_l"
@@ -43,7 +63,8 @@ func _run() -> void:
 	var opened := generator.build_building(plan.get_footprint(&"house_l"), plan.master_seed, catalog,
 		plan.footprints, plan.facade_exclusions_for(&"house_l"), plan, plan.connectors_for_building(&"house_l"))
 	var opened_body := opened["root"].get_node_or_null("DerivedSolid") as MeshInstance3D
-	_check(opened_body != null and opened_body.mesh != null and inspector.inspect_mesh(opened_body.mesh)["ok"], "带廊桥门洞时主体墙面必须生成且保持封闭")
+	_check(opened_body != null and opened_body.mesh != null and inspector.inspect_mesh(opened_body.mesh)["ok"],
+		"带廊桥门洞时主体墙面必须生成且保持封闭：%s" % [inspector.inspect_mesh(opened_body.mesh)["errors"] if opened_body != null else "无主体"])
 	opened["root"].free()
 	plan.connectors.clear()
 	var role_counts := _role_counts(result["root"])
@@ -176,6 +197,47 @@ func _run() -> void:
 		"旧建筑主体平面模式按钮应被页签替代")
 	_check(workbench.footprint_tab_button.button_pressed and not workbench.skybridge_tab_button.button_pressed,
 		"编辑页签默认应互斥选中主体平面")
+	_check(not workbench.interior_button.disabled, "选中建筑后内部结构入口必须激活")
+	workbench._select_footprint(&"")
+	_check(workbench.interior_button.disabled, "未选中建筑时内部结构入口必须为灰色")
+	workbench._select_footprint(&"house_l")
+	workbench._toggle_interior_preview()
+	_check(workbench.camera.projection == Camera3D.PROJECTION_ORTHOGONAL
+		and workbench._interior_preview_id == &"house_l"
+		and not workbench.building_nodes[&"house_tower"].visible
+		and workbench.building_nodes[&"house_l"].get_node("DerivedSolid").get_surface_override_material(0).transparency == BaseMaterial3D.TRANSPARENCY_ALPHA
+		and workbench.building_nodes[&"house_l"].get_node("DerivedSolid").get_surface_override_material(0).albedo_color.a < 0.2,
+		"内部结构入口必须切换正交侧视并半透明选中建筑外墙")
+	workbench._toggle_interior_preview()
+	_check(workbench.camera.projection == Camera3D.PROJECTION_PERSPECTIVE
+		and workbench._interior_preview_id.is_empty()
+		and workbench.building_nodes[&"house_tower"].visible
+		and workbench.building_nodes[&"house_l"].get_node("DerivedSolid").get_surface_override_material(0) == null,
+		"退出内部结构查看必须恢复相机、外墙和其他建筑显示")
+	var vertex_before: Vector2 = workbench.plan.get_footprint(&"house_l").polygon[0]
+	var vertex_screen: Vector2 = workbench.plan_editor.world_to_screen(vertex_before)
+	var vertex_press := InputEventMouseButton.new()
+	vertex_press.button_index = MOUSE_BUTTON_LEFT
+	vertex_press.pressed = true
+	vertex_press.position = vertex_screen
+	workbench.plan_editor._gui_input(vertex_press)
+	var vertex_motion := InputEventMouseMotion.new()
+	vertex_motion.position = vertex_screen + Vector2(24.0, 12.0)
+	vertex_motion.relative = Vector2(24.0, 12.0)
+	workbench.plan_editor._gui_input(vertex_motion)
+	var vertex_release := InputEventMouseButton.new()
+	vertex_release.button_index = MOUSE_BUTTON_LEFT
+	vertex_release.pressed = false
+	vertex_release.position = vertex_motion.position
+	workbench.plan_editor._gui_input(vertex_release)
+	_check(workbench.plan.get_footprint(&"house_l").polygon[0] != vertex_before
+		and workbench.session.history.committed_count() > 0,
+		"真实顶点拖动必须修改轮廓并提交撤销历史")
+	workbench.undo_redo.undo()
+	_check(workbench.plan.get_footprint(&"house_l").polygon[0].distance_to(vertex_before) < 0.001,
+		"撤销顶点拖动必须恢复原始轮廓")
+	workbench.undo_redo.redo()
+	workbench.undo_redo.undo()
 	workbench.skybridge_tab_button.pressed.emit()
 	_check(workbench.plan_editor.interaction_mode == PCGBuildingPlanEditor.InteractionMode.BRIDGE_NODE
 		and workbench.skybridge_tab_button.button_pressed and not workbench.footprint_tab_button.button_pressed,
@@ -272,12 +334,20 @@ func _run() -> void:
 	var first := PCGBuildingFootprint.new()
 	first.id = &"fuse_a"
 	first.polygon = PackedVector2Array([Vector2(-1, -1), Vector2(1, -1), Vector2(1, 1), Vector2(-1, 1)])
+	first.floors = 2
+	first.floor_height = 2.4
+	first.seed = 11
 	var other_footprint := PCGBuildingFootprint.new()
 	other_footprint.id = &"fuse_b"
 	other_footprint.polygon = PackedVector2Array([Vector2(0, -1), Vector2(2, -1), Vector2(2, 1), Vector2(0, 1)])
+	other_footprint.floors = 5
+	other_footprint.floor_height = 3.1
+	other_footprint.seed = 22
 	workbench.plan.footprints.assign([first, other_footprint])
 	workbench._set_editor_mode(PCGBuildingPlanEditor.InteractionMode.FOOTPRINT, "主体融合测试")
 	workbench._sync_plan()
+	var first_layout := _component_layout(workbench.building_nodes[first.id])
+	var other_layout := _component_layout(workbench.building_nodes[other_footprint.id])
 	workbench._select_footprint(first.id)
 	_check(workbench.fusion_button.disabled, "单选建筑时融合按钮必须禁用")
 	var multi_press := InputEventMouseButton.new()
@@ -297,9 +367,158 @@ func _run() -> void:
 	var fused: PCGBuildingFootprint = workbench.plan.get_footprint(&"fuse_b")
 	_check(workbench.plan.footprints.size() == 1 and fused != null and absf(PCGBuildingFootprint.signed_area(fused.polygon)) > 4.0, "选中的相交建筑应融合为更大的单一轮廓")
 	_check(workbench.fusion_button.disabled, "融合完成恢复单选后按钮应重新禁用")
+	var fused_a := _fused_section(fused, &"fuse_a")
+	var fused_b := _fused_section(fused, &"fuse_b")
+	_check(fused.floors == 5 and fused_a.floors == 2 and fused_b.floors == 5, "融合必须保留各来源楼层数和最高分区，不得把矮楼拉高")
+	_check(is_equal_approx(fused_a.floor_height, 2.4) and is_equal_approx(fused_b.floor_height, 3.1), "融合必须保留不同来源层高")
+	_check(workbench.floors_spin.min_value == 4.0, "总楼层数下限必须为高楼层减低楼层加一，实际控件 %.2f / 数据 %d" % [
+		workbench.floors_spin.min_value, fused.fused_min_floors])
+	var fused_node: Node3D = workbench.building_nodes[fused.id]
+	_check(_component_layout(fused_node.get_node("Sections/Building_fuse_a")) == first_layout
+		and _component_layout(fused_node.get_node("Sections/Building_fuse_b")) == other_layout,
+		"融合前后各分区的门窗、装饰和屋顶组件布局必须逐组件一致")
+	_check(int(fused_node.get_meta("floor_connection_count")) > 0, "不同标高的相邻楼板必须自动生成台阶")
+	_check(fused_node.get_node("InteriorStructure").get_meta("slab_count") == 5
+		and int(fused_node.get_node("InteriorStructure").get_meta("column_count")) > 0,
+		"复合建筑必须保留各分区楼板并生成标准柱网")
+	var fused_vertex: Vector2 = fused_a.polygon[0]
+	var fused_outline := fused.polygon.duplicate()
+	var fused_screen: Vector2 = workbench.plan_editor.world_to_screen(fused_vertex)
+	var fused_press := InputEventMouseButton.new()
+	fused_press.button_index = MOUSE_BUTTON_LEFT
+	fused_press.pressed = true
+	fused_press.position = fused_screen
+	workbench.plan_editor._gui_input(fused_press)
+	var fused_motion := InputEventMouseMotion.new()
+	fused_motion.position = fused_screen + Vector2(24.0, 0.0)
+	fused_motion.relative = Vector2(24.0, 0.0)
+	workbench.plan_editor._gui_input(fused_motion)
+	var fused_release := InputEventMouseButton.new()
+	fused_release.button_index = MOUSE_BUTTON_LEFT
+	fused_release.pressed = false
+	fused_release.position = fused_motion.position
+	workbench.plan_editor._gui_input(fused_release)
+	_check(_fused_section(fused, &"fuse_a").polygon[0] != fused_vertex and fused.polygon != fused_outline,
+		"复合建筑必须允许直接拖动来源分区顶点并重算总轮廓")
+	workbench.undo_redo.undo()
+	fused = workbench.plan.get_footprint(&"fuse_b")
+	_check(_fused_section(fused, &"fuse_a").polygon[0].distance_to(fused_vertex) < 0.001 and fused.polygon == fused_outline,
+		"撤销融合分区顶点拖动必须同时恢复来源分区与总轮廓")
+	workbench.undo_redo.redo()
+	workbench.undo_redo.undo()
+	fused = workbench.plan.get_footprint(&"fuse_b")
+	workbench._on_section_selected(&"fuse_a")
+	workbench._split_selected()
+	fused = workbench.plan.get_footprint(&"fuse_b")
+	_check(fused.fused_sections.size() == 3 and fused.fused_floor_offsets.size() == 3,
+		"复合建筑必须允许切分选中的来源分区并同步楼层偏移")
+	workbench.undo_redo.undo()
+	fused = workbench.plan.get_footprint(&"fuse_b")
+	_check(fused.fused_sections.size() == 2, "撤销融合分区切分必须恢复原分区")
+	workbench.undo_redo.redo()
+	workbench.undo_redo.undo()
+	fused = workbench.plan.get_footprint(&"fuse_b")
+	fused_a = _fused_section(fused, &"fuse_a")
+	fused_b = _fused_section(fused, &"fuse_b")
+	workbench._on_floors_changed(3.0)
+	_check(fused.floors == 4 and fused_a.floors == 1 and fused_b.floors == 4,
+		"总楼层数降到最低时低分区应为一层且仍保持顶部差")
+	fused_a = _fused_section(fused, &"fuse_a")
+	fused_b = _fused_section(fused, &"fuse_b")
+	workbench._on_floors_changed(7.0)
+	fused_a = _fused_section(fused, &"fuse_a")
+	fused_b = _fused_section(fused, &"fuse_b")
+	_check(fused_a.floors == 4 and fused_b.floors == 7, "增加统一总楼层数时各分区必须保持固定顶部差")
+	workbench.undo_redo.undo()
+	fused = workbench.plan.get_footprint(&"fuse_b")
+	_check(_fused_section(fused, &"fuse_a").floors == 2 and _fused_section(fused, &"fuse_b").floors == 5,
+		"连续楼层修改应作为一条历史撤销到融合时状态，实际为 %d/%d（总 %d）" % [
+			_fused_section(fused, &"fuse_a").floors, _fused_section(fused, &"fuse_b").floors, fused.floors])
+	var section_origin: Vector2 = _fused_section(fused, &"fuse_a").polygon[0]
+	workbench._on_building_move_started(fused.id)
+	workbench._on_building_moved(fused.id, Vector2(0.5, 0.25))
+	workbench._on_building_move_finished(fused.id)
+	_check(_fused_section(fused, &"fuse_a").polygon[0].distance_to(section_origin + Vector2(0.5, 0.25)) < 0.001,
+		"复合建筑平移必须同步移动总轮廓和全部分区")
+	workbench.undo_redo.undo()
 	workbench.undo_redo.undo()
 	_check(workbench.plan.footprints.size() == 2, "撤销融合应恢复两栋独立建筑")
-	first = workbench.plan.get_footprint(&"fuse_a")
+	workbench.undo_redo.redo()
+	fused = workbench.plan.get_footprint(&"fuse_b")
+	_check(fused != null and _fused_section(fused, &"fuse_a").floors == 2 and _fused_section(fused, &"fuse_b").floors == 5,
+		"重做融合应恢复全部分区参数")
+	var third := PCGBuildingFootprint.new()
+	third.id = &"fuse_c"
+	third.polygon = PackedVector2Array([Vector2(1.5, -1), Vector2(3, -1), Vector2(3, 1), Vector2(1.5, 1)])
+	third.floors = 4
+	workbench.plan.footprints.append(third)
+	workbench._sync_plan()
+	workbench.selected_id = fused.id
+	workbench.selected_ids.assign([fused.id, third.id])
+	workbench._fuse_selected()
+	fused = workbench.plan.get_footprint(&"fuse_b")
+	_check(fused.fused_sections.size() == 3 and _fused_section(fused, &"fuse_a").floors == 2
+		and _fused_section(fused, &"fuse_b").floors == 5 and _fused_section(fused, &"fuse_c").floors == 4,
+		"复合建筑继续融合第三栋时必须展开并保留全部来源分区")
+	workbench._open_detail_window()
+	_check(workbench.detail_fusion_button != null and not workbench.detail_separate_button.disabled,
+		"独立细节窗口底部必须提供共享融合与分离按钮")
+	_check(workbench.detail_floors_spin.value == 5.0 and workbench.detail_floors_spin.min_value == 4.0
+		and is_equal_approx(workbench.detail_floor_height_spin.value, fused.floor_height)
+		and workbench.detail_seed_spin.value == fused.seed,
+		"独立窗口右侧必须显示选中楼栋参数且不得改写融合时楼层：值 %.2f/%.2f，最低 %.2f，层高 %.3f/%.3f，种子 %d/%d" % [
+			workbench.detail_floors_spin.value, fused.floors, workbench.detail_floors_spin.min_value,
+			workbench.detail_floor_height_spin.value, fused.floor_height,
+			workbench.detail_seed_spin.value, fused.seed])
+	workbench.detail_floors_spin.value = 6.0
+	_check(fused.floors == 6 and workbench.floors_spin.value == 6.0 and _fused_section(fused, &"fuse_a").floors == 3,
+		"独立窗口修改总楼层必须与主窗口和来源分区同步")
+	var detail_undo := InputEventKey.new()
+	detail_undo.keycode = KEY_Z
+	detail_undo.ctrl_pressed = true
+	detail_undo.pressed = true
+	workbench.detail_window._unhandled_input(detail_undo)
+	fused = workbench.plan.get_footprint(&"fuse_b")
+	_check(fused.floors == 5 and workbench.detail_floors_spin.value == 5.0,
+		"独立窗口 Cmd/Ctrl+Z 必须撤销共享楼栋参数编辑")
+	workbench._separate_selected()
+	_check(workbench.plan.footprints.size() == 3 and workbench.plan.get_footprint(&"fuse_a").floors == 2
+		and workbench.plan.get_footprint(&"fuse_b").floors == 5 and workbench.plan.get_footprint(&"fuse_c").floors == 4
+		and workbench.detail_separate_button.disabled,
+		"分离必须恢复全部独立分区并保留楼层参数")
+	workbench.undo_redo.undo()
+	_check(workbench.plan.footprints.size() == 1 and workbench.plan.get_footprint(&"fuse_b").fused_sections.size() == 3,
+		"撤销分离必须恢复包含全部来源分区的复合建筑")
+	workbench.plan.footprints.assign([first, other_footprint])
+	workbench._sync_plan()
+	workbench._select_footprint(first.id)
+	var independent_first := first.duplicate(true) as PCGBuildingFootprint
+	var independent_other := other_footprint.duplicate(true) as PCGBuildingFootprint
+	workbench._on_fusion_mode_selected(1)
+	workbench.selected_ids.assign([first.id, other_footprint.id])
+	workbench._fuse_selected()
+	fused = workbench.plan.get_footprint(&"fuse_a")
+	_check(fused.fused_uniform_floors and fused.floors == 5 and fused.minimum_floors() == 1
+		and _fused_section(fused, &"fuse_a").floors == 5 and _fused_section(fused, &"fuse_b").floors == 5
+		and workbench.detail_fusion_mode_option.selected == 1,
+		"统一最高楼层模式必须独立生效并同步到独立窗口")
+	workbench.undo_redo.undo()
+	workbench.undo_redo.redo()
+	fused = workbench.plan.get_footprint(&"fuse_a")
+	_check(fused.fused_uniform_floors and _fused_section(fused, &"fuse_b").floors == 5,
+		"统一楼层模式必须纳入撤销与重做快照")
+	workbench.detail_skybridge_tab_button.pressed.emit()
+	_check(workbench.plan_editor.interaction_mode == PCGBuildingPlanEditor.InteractionMode.BRIDGE_NODE
+		and workbench.detail_plan_editor.interaction_mode == PCGBuildingPlanEditor.InteractionMode.BRIDGE_NODE
+		and workbench.detail_skybridge_tab_button.button_pressed,
+		"独立窗口必须同步主体与廊桥编辑切换")
+	workbench.detail_footprint_tab_button.pressed.emit()
+	workbench._on_fusion_mode_selected(0)
+	first = independent_first
+	other_footprint = independent_other
+	workbench.plan.footprints.assign([first, other_footprint])
+	workbench._sync_plan()
+	workbench._select_footprint(first.id)
 	workbench._toggle_terrain()
 	var foundation := workbench.building_nodes[first.id].get_node_or_null("SlopeFoundation") as MeshInstance3D
 	_check(foundation != null and first.ground_elevation > 0.0, "斜坡应生成基础并设置建筑基准标高")
@@ -479,6 +698,21 @@ func _role_counts(root: Node3D) -> Dictionary:
 			var role: int = component.get_meta("component_role")
 			counts[role] = int(counts.get(role, 0)) + 1
 	return counts
+
+func _fused_section(footprint: PCGBuildingFootprint, id: StringName) -> PCGBuildingFootprint:
+	for section in footprint.fused_sections:
+		if section.id == id:
+			return section
+	return null
+
+func _component_layout(building: Node3D) -> Array:
+	var result: Array = []
+	var components := building.get_node_or_null("StandardComponents")
+	if components == null:
+		return result
+	for component in components.get_children():
+		result.append([component.get_meta("component_id"), component.transform])
+	return result
 
 func _meta_counts(root: Node3D, key: StringName) -> Dictionary:
 	var counts: Dictionary = {}

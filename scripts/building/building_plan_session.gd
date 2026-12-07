@@ -63,6 +63,9 @@ func restore(snapshot: Dictionary) -> void:
 	for bridge in snapshot["skybridges"]:
 		plan.skybridges.append(bridge.duplicate(true) if bridge != null else null)
 
+func restore_footprint(id: StringName, snapshot: Dictionary) -> void:
+	_apply_footprint_patch(id, snapshot)
+
 func submit_plan_action(name: String, before: Dictionary, after: Dictionary, merge_key: StringName = &"") -> void:
 	_submit(name, &"", Op.PLAN, before, after, merge_key)
 
@@ -111,6 +114,12 @@ func _apply_footprint_patch(id: StringName, patch: Dictionary) -> void:
 	if footprint == null:
 		return
 	for key in patch:
+		if key == "fused_sections":
+			var sections: Array[PCGBuildingFootprint] = []
+			for section in patch[key]:
+				sections.append(section.duplicate(true) as PCGBuildingFootprint)
+			footprint.fused_sections = sections
+			continue
 		footprint.set(key, _denormalized(patch[key], footprint.get(key)))
 
 func _apply_bridge_patch(id: StringName, patch: Dictionary) -> void:
@@ -144,4 +153,6 @@ static func _denormalized(value: Variant, reference: Variant) -> Variant:
 		return Vector3(float(value[0]), float(value[1]), float(value[2]))
 	if reference is Vector2 and value is Array and value.size() == 2:
 		return Vector2(float(value[0]), float(value[1]))
+	if reference is PackedInt32Array and value is Array:
+		return PackedInt32Array(value)
 	return value
