@@ -18,6 +18,7 @@ func _run() -> void:
 	_test_window_avoidance(catalog)
 	_test_doorway_cut(catalog)
 	_test_node_editing()
+	_test_adaptive_sampling()
 	_test_cross_merge_and_lift(generator, catalog)
 	_test_sloped_bridge(generator, catalog)
 	_test_section_isolation(generator, catalog)
@@ -229,6 +230,29 @@ func _test_node_editing() -> void:
 	bridge.auto_lift = 1.5
 	_check(is_equal_approx(bridge.node_positions()[0].y, 4.1), "自动错开抬升应叠加到节点高度")
 	_check(bridge.semantic_data()["nodes"].size() == 3, "语义数据应包含全部节点")
+
+func _test_adaptive_sampling() -> void:
+	var bridge := PCGSkybridgeDefinition.new()
+	bridge.nodes = [
+		{"position": Vector3.ZERO, "tension": 1.0},
+		{"position": Vector3(0.2, 0, 0), "tension": 1.0},
+	]
+	_check(bridge.adaptive_path().size() == 3, "短直跨度应降为最少两个网格分段")
+	bridge.set_node_position(1, Vector3(20, 0, 0))
+	var long_path := bridge.adaptive_path()
+	_check(long_path.size() > bridge.sampled_path(8).size(), "长跨度应比固定八段采样更密")
+	var max_length := 0.0
+	for index in range(1, long_path.size()):
+		max_length = maxf(max_length, long_path[index].distance_to(long_path[index - 1]))
+	_check(max_length <= 0.66, "自适应采样的相邻环距离不应明显超过 0.65m")
+	bridge.set_node_position(1, Vector3(8, 0, 0))
+	var straight_count := bridge.adaptive_path().size()
+	bridge.set_node_handle(0, &"out", Vector3(4, 0, 4))
+	bridge.set_node_handle(1, &"in", Vector3(-4, 0, 4))
+	var curved_path := bridge.adaptive_path()
+	_check(curved_path.size() > straight_count, "弯曲跨度应按长度与转角增加分段")
+	_check(curved_path[0] == Vector3.ZERO and curved_path[-1] == Vector3(8, 0, 0),
+		"自适应采样应保持桥端点不变")
 
 func _test_sloped_bridge(generator: PCGSkybridgeGenerator, catalog: PCGBuildingComponentCatalog) -> void:
 	var plan := PCGBuildingPlan.demo()
@@ -475,6 +499,41 @@ func _test_workbench_integration() -> void:
 	workbench.undo_redo.undo()
 	_check(is_equal_approx(workbench.plan.get_skybridge(&"bridge_demo").width, 2.0),
 		"撤销应恢复调整前的截面尺寸")
+	workbench._on_bridge_node_selected(&"bridge_demo", 0)
+	demo_bridge = workbench.plan.get_skybridge(&"bridge_demo")
+	var middle_before: Vector3 = demo_bridge.nodes[1]["position"]
+	var node_count_before: int = demo_bridge.nodes.size()
+	var displaced := Vector3(1.5, 0.4, -0.75)
+	var displaced_position: Vector3 = demo_bridge.nodes[0]["position"] + displaced
+	demo_bridge.set_node_position(0, displaced_position)
+	workbench._sync_skybridges()
+	var old_skybridge_root: Node3D = workbench.skybridge_root
+	var old_first_building: Node3D = workbench.building_nodes[&"house_l"]
+	var old_second_building: Node3D = workbench.building_nodes[&"house_tower"]
+	_check(not workbench.regenerate_bridge_button.disabled, "选中廊桥后重新生成按钮应可用")
+	workbench.regenerate_bridge_button.pressed.emit()
+	var first_anchor: Dictionary = workbench.plan.get_connector(&"conn_l_tower").anchor(
+		workbench.plan.get_footprint(&"house_l"))
+	var second_anchor: Dictionary = workbench.plan.get_connector(&"conn_tower_l").anchor(
+		workbench.plan.get_footprint(&"house_tower"))
+	var expected_first: Vector3 = first_anchor["position"] - first_anchor["outward"] * PCGSkybridgeGenerator.RECESS_DEPTH
+	var expected_second: Vector3 = second_anchor["position"] - second_anchor["outward"] * PCGSkybridgeGenerator.RECESS_DEPTH
+	_check(demo_bridge.nodes[0]["position"].is_equal_approx(expected_first)
+		and demo_bridge.nodes[-1]["position"].is_equal_approx(expected_second),
+		"重新生成应将两个桥端点重新吸附到建筑结合点")
+	_check(demo_bridge.nodes.size() == node_count_before
+		and demo_bridge.nodes[1]["position"] == middle_before,
+		"重新生成应保留中间节点与用户编辑")
+	_check(workbench.building_nodes[&"house_l"] != old_first_building
+		and workbench.building_nodes[&"house_tower"] != old_second_building,
+		"重新生成应强制重建两端建筑及门框")
+	_check(workbench.skybridge_root != old_skybridge_root
+		and workbench.skybridge_root.get_child(0).get_meta("path_segment_count")
+			== demo_bridge.adaptive_path().size() - 1,
+		"重新生成应强制按自适应分段重建桥身")
+	workbench.undo_redo.undo()
+	_check(workbench.plan.get_skybridge(&"bridge_demo").nodes[0]["position"].is_equal_approx(
+		displaced_position), "撤销重新生成应恢复操作前端点")
 	workbench.undo_redo.clear_history()
 	workbench.queue_free()
 	await process_frame
@@ -550,8 +609,8 @@ func _total_windows(building: Node3D) -> int:
 	return count
 
 func _finish() -> void:
-	if checks != 112:
-		failures.append("实际执行检查数 %d 与预期 112 不符，可能存在脚本错误中断了测试" % checks)
+	if checks != 123:
+		failures.append("实际执行检查数 %d 与预期 123 不符，可能存在脚本错误中断了测试" % checks)
 	if failures.is_empty():
 		print("SKYBRIDGE_TEST_RESULT: PASS checks=%d" % checks)
 		quit(0)

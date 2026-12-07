@@ -111,31 +111,68 @@ func sampled_path(segments_per_span: int = 8) -> PackedVector3Array:
 	var result := PackedVector3Array()
 	if points.size() < 2:
 		return result
+	result.append(points[0])
 	for span in points.size() - 1:
-		var p0: Vector3 = points[max(span - 1, 0)]
-		var p1: Vector3 = points[span]
-		var p2: Vector3 = points[span + 1]
-		var p3: Vector3 = points[min(span + 2, points.size() - 1)]
-		var m1: Vector3
-		if has_node_handle(span, &"out"):
-			m1 = node_handle(span, &"out") * 3.0
-		else:
-			m1 = (p2 - p0) * node_tension(span)
-		var m2: Vector3
-		if has_node_handle(span + 1, &"in"):
-			m2 = -node_handle(span + 1, &"in") * 3.0
-		else:
-			m2 = (p3 - p1) * node_tension(span + 1)
-		for step in segments_per_span + (0 if span < points.size() - 2 else 1):
-			var u := float(step) / float(segments_per_span)
-			var u2 := u * u
-			var u3 := u2 * u
-			result.append(
-				p1 * (2.0 * u3 - 3.0 * u2 + 1.0)
-				+ m1 * (u3 - 2.0 * u2 + u)
-				+ p2 * (-2.0 * u3 + 3.0 * u2)
-				+ m2 * (u3 - u2))
+		_append_span_samples(result, points, span, maxi(segments_per_span, 1))
 	return result
+
+# 网格重建按弧长与累计转角分配分段，短直跨度不堆叠环，长弯跨度不出现明显折痕。
+func adaptive_path(max_segment_length: float = 0.65,
+			max_turn_radians: float = PI / 15.0) -> PackedVector3Array:
+	var points := node_positions()
+	var result := PackedVector3Array()
+	if points.size() < 2:
+		return result
+	result.append(points[0])
+	for span in points.size() - 1:
+		var dense := PackedVector3Array()
+		dense.append(points[span])
+		_append_span_samples(dense, points, span, 32)
+		var length := 0.0
+		var turning := 0.0
+		var previous := Vector3.ZERO
+		for index in range(1, dense.size()):
+			var step := dense[index] - dense[index - 1]
+			var step_length := step.length()
+			if step_length <= 0.00001:
+				continue
+			length += step_length
+			var direction := step / step_length
+			if previous.length_squared() > 0.0:
+				turning += previous.angle_to(direction)
+			previous = direction
+		var length_segments := int(ceilf(length / maxf(max_segment_length, 0.05)))
+		var turn_segments := int(ceilf(turning / maxf(max_turn_radians, 0.01)))
+		var segments := clampi(maxi(length_segments, turn_segments), 2, 64)
+		_append_span_samples(result, points, span, segments)
+	return result
+
+func _append_span_samples(result: PackedVector3Array, points: Array[Vector3],
+			span: int, segments: int) -> void:
+	for step in range(1, segments + 1):
+		result.append(_span_point(points, span, float(step) / float(segments)))
+
+func _span_point(points: Array[Vector3], span: int, u: float) -> Vector3:
+	var p0: Vector3 = points[max(span - 1, 0)]
+	var p1: Vector3 = points[span]
+	var p2: Vector3 = points[span + 1]
+	var p3: Vector3 = points[min(span + 2, points.size() - 1)]
+	var m1: Vector3
+	if has_node_handle(span, &"out"):
+		m1 = node_handle(span, &"out") * 3.0
+	else:
+		m1 = (p2 - p0) * node_tension(span)
+	var m2: Vector3
+	if has_node_handle(span + 1, &"in"):
+		m2 = -node_handle(span + 1, &"in") * 3.0
+	else:
+		m2 = (p3 - p1) * node_tension(span + 1)
+	var u2 := u * u
+	var u3 := u2 * u
+	return (p1 * (2.0 * u3 - 3.0 * u2 + 1.0)
+		+ m1 * (u3 - 2.0 * u2 + u)
+		+ p2 * (-2.0 * u3 + 3.0 * u2)
+		+ m2 * (u3 - u2))
 
 func semantic_data() -> Dictionary:
 	var node_data: Array = []

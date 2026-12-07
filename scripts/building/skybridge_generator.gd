@@ -15,7 +15,6 @@ const MeshBuildUtil = preload("res://addons/pcg_shared/mesh_build_util.gd")
 
 const MERGE_OVERLAP := 0.6
 const CLEARANCE := 0.6
-const SAMPLES_PER_SPAN := 8
 # 与 building_generator.DOORWAY_DEPTH 一致：桥端伸入内凹门洞，顶住洞道背板。
 const RECESS_DEPTH := 0.45
 
@@ -182,6 +181,7 @@ func build_network(plan: PCGBuildingPlan,
 		visual.set_meta("post_count", built["post_count"])
 		visual.set_meta("baluster_count", built["baluster_count"])
 		visual.set_meta("portal_count", built["portal_count"])
+		visual.set_meta("path_segment_count", built["path_segment_count"])
 		for surface in mesh.get_surface_count():
 			var material_id := component.material_id
 			var surface_color := bridge.color.darkened(0.05)
@@ -235,8 +235,8 @@ func network_semantic_data(plan: PCGBuildingPlan) -> Dictionary:
 
 # 最近平面距离小于半宽和时返回冲突数据，否则返回空字典。
 func _cross_conflict(first: PCGSkybridgeDefinition, second: PCGSkybridgeDefinition) -> Dictionary:
-	var path_a := first.sampled_path(SAMPLES_PER_SPAN)
-	var path_b := second.sampled_path(SAMPLES_PER_SPAN)
+	var path_a := first.adaptive_path()
+	var path_b := second.adaptive_path()
 	var best := INF
 	var best_a := Vector3.ZERO
 	var best_b := Vector3.ZERO
@@ -276,8 +276,8 @@ func _lift_pair(first: PCGSkybridgeDefinition, second: PCGSkybridgeDefinition,
 	if String(second.id) > String(first.id):
 		lower = first
 		upper = second
-	var path_l := lower.sampled_path(SAMPLES_PER_SPAN)
-	var path_u := upper.sampled_path(SAMPLES_PER_SPAN)
+	var path_l := lower.adaptive_path()
+	var path_u := upper.adaptive_path()
 	var top_l := -INF
 	for point in path_l:
 		top_l = maxf(top_l, point.y + lower.height)
@@ -322,7 +322,7 @@ func _bridge_mesh(bridge: PCGSkybridgeDefinition,
 			component: PCGBuildingComponentDefinition,
 			anchors: Array) -> Dictionary:
 	var groups := MeshFactory.skybridge_part_groups(component)
-	var path := bridge.sampled_path(SAMPLES_PER_SPAN)
+	var path := bridge.adaptive_path()
 	var frame := _swept_arrays(path, groups["frame"])
 	var post_count := _append_interval_posts(path, groups["post"], frame)
 	var portal_count := 0
@@ -338,7 +338,7 @@ func _bridge_mesh(bridge: PCGSkybridgeDefinition,
 	var roof_mesh := MeshBuildUtil.mesh(roof[0], roof[1], roof[2], roof[3])
 	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, roof_mesh.surface_get_arrays(0))
 	return {"mesh": mesh, "post_count": post_count, "baluster_count": baluster_count,
-		"portal_count": portal_count}
+		"portal_count": portal_count, "path_segment_count": path.size() - 1}
 
 # 在结合点立面处生成门户框（门套），样式由廊桥组件 portal 参数决定，随廊桥一起出现和消失。
 func _append_portal(arrays: Array, anchor: Dictionary, portal_info: Dictionary,

@@ -55,6 +55,7 @@ var detail_window: Window
 var detail_plan_editor: PCGBuildingPlanEditor
 var detail_zoom_label: Label
 var fusion_button: Button
+var regenerate_bridge_button: Button
 var status_label: Label
 var stats_label: Label
 var selected_label: Label
@@ -230,6 +231,9 @@ func _build_ui() -> void:
 	connector_floor_spin.value = 1.0
 	connector_floor_spin.value_changed.connect(_on_connector_floor_changed)
 	_button(left, "生成廊桥（连接两个空闲结合点）", _create_skybridge)
+	regenerate_bridge_button = _button(left, "重新生成选中廊桥", _regenerate_selected_bridge)
+	regenerate_bridge_button.tooltip_text = "将桥端点重新对齐结合点，重建两端建筑门框，并按长度与曲率优化桥身分段；保留中间节点与手柄。"
+	regenerate_bridge_button.disabled = true
 	_button(left, "删除选中廊桥", _delete_selected_bridge)
 	bridge_info_label = Label.new()
 	bridge_info_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -485,12 +489,12 @@ func _rebuild_building(id: StringName) -> bool:
 	_update_stats()
 	return true
 
-func _sync_skybridges() -> bool:
+func _sync_skybridges(force: bool = false) -> bool:
 	# 交叉错开属于求解阶段：先按当前路径重算 auto_lift，再取摘要，保证 digest 与求解结果一致。
 	skybridge_generator.resolve_crossings(plan, catalog)
 	var digest := PCGCanonicalSerializer.hash_document(
 		skybridge_generator.network_semantic_data(plan))
-	if digest == _skybridge_digest and skybridge_root != null:
+	if not force and digest == _skybridge_digest and skybridge_root != null:
 		return true
 	var result := skybridge_generator.build_network(plan, catalog)
 	if not result["errors"].is_empty():
@@ -653,6 +657,33 @@ func _create_skybridge() -> void:
 		detail_plan_editor.queue_redraw()
 	status_label.text = "已生成廊桥 %s：%s ↔ %s；立面窗口已自动避让，可进入桥节点编辑模式调整弧度。" % [
 		bridge_id, free[0].id, free[1].id]
+
+func _regenerate_selected_bridge() -> void:
+	var bridge_id := selected_bridge_id if selected_bridge_id != &"" else plan_editor.selected_bridge_id
+	var bridge := plan.get_skybridge(bridge_id)
+	if bridge == null:
+		status_label.text = "请先在顶视图点击要重新生成的廊桥。"
+		return
+	var before := _plan_snapshot()
+	var affected_buildings: Dictionary = {}
+	for index in [0, bridge.nodes.size() - 1]:
+		var connector_id := bridge.connector_a if index == 0 else bridge.connector_b
+		var connector := plan.get_connector(connector_id)
+		var footprint := plan.get_footprint(connector.building_id) if connector != null else null
+		if connector == null or footprint == null:
+			status_label.text = "重新生成失败：廊桥 %s 的结合点或建筑不存在。" % bridge_id
+			return
+		var anchor := connector.anchor(footprint)
+		bridge.set_node_position(index, anchor["position"] - anchor["outward"] * SkybridgeGen.RECESS_DEPTH)
+		affected_buildings[footprint.id] = true
+	for building_id in affected_buildings:
+		_rebuild_building(building_id)
+	_sync_skybridges(true)
+	plan_editor.set_plan(plan)
+	if detail_plan_editor != null:
+		detail_plan_editor.set_plan(plan)
+	_register_plan_action("重新生成廊桥", before, _plan_snapshot())
+	status_label.text = "已重新生成廊桥 %s：端点与两端门框已对齐，桥身已按长度与曲率重新分配分段。" % bridge_id
 
 func _delete_selected_bridge() -> void:
 	var bridge_id := plan_editor.selected_bridge_id
@@ -842,6 +873,7 @@ func _after_bridge_edit(name: String, bridge: PCGSkybridgeDefinition, before: Di
 
 func _update_node_editor() -> void:
 	var bridge := plan.get_skybridge(selected_bridge_id)
+	regenerate_bridge_button.disabled = bridge == null
 	var enabled := bridge != null and selected_node_index >= 0
 	tension_spin.editable = enabled
 	node_height_spin.editable = enabled
