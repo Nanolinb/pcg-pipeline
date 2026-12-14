@@ -79,7 +79,8 @@ func _build_fused(footprint: PCGBuildingFootprint, master_seed: String,
 	var open_windows := 0
 	var all_panels_fused := true
 	for section in footprint.fused_sections:
-		var result := _build_single(section, master_seed, catalog, source_obstacles, [], terrain, [], false)
+		var ports := InteriorGenerator.new().shared_passages(section,footprint.fused_sections)
+		var result := _build_single(section, master_seed, catalog, source_obstacles, [], terrain, [], false,ports)
 		if not result["errors"].is_empty():
 			root.free()
 			return {"root": null, "errors": result["errors"]}
@@ -112,7 +113,7 @@ func _build_fused(footprint: PCGBuildingFootprint, master_seed: String,
 func _build_single(footprint: PCGBuildingFootprint, master_seed: String,
 			catalog: PCGBuildingComponentCatalog, obstacles: Array = [],
 			facade_exclusions: Array = [], terrain: PCGBuildingPlan = null,
-			connectors: Array = [], include_interior: bool = true) -> Dictionary:
+			connectors: Array = [], include_interior: bool = true, shared_ports: Array = []) -> Dictionary:
 	var errors := footprint.validation_errors()
 	errors.append_array(catalog.binding_errors(footprint))
 	if not errors.is_empty():
@@ -136,6 +137,12 @@ func _build_single(footprint: PCGBuildingFootprint, master_seed: String,
 		footprint.wall_material_id, footprint.wall_color, 0.88, 0.0, &"preserve", 1.0
 	)
 	var passage_openings := _facade_openings(footprint, polygon, height, connectors, terrain)
+	passage_openings.append_array(shared_ports)
+	for port in shared_ports:
+		var e: int = port.edge_index
+		var span := polygon[e].distance_to(polygon[(e+1)%polygon.size()])
+		for level in footprint.floors:
+			facade_exclusions.append({"edge_index":e,"floor":level,"t0":port.s0/span,"t1":port.s1/span})
 	var body: MeshInstance3D = null
 	if footprint.wall_panels_fused:
 		body = MeshInstance3D.new()
@@ -330,6 +337,7 @@ func _build_single(footprint: PCGBuildingFootprint, master_seed: String,
 	var interior_triangles := 0
 	if include_interior:
 		var interior := InteriorGenerator.new().build([footprint])
+		interior.root.position.y = -base_elevation
 		root.add_child(interior["root"])
 		interior_triangles = int(interior["triangle_count"])
 		root.set_meta("floor_connection_count", 0)
@@ -346,7 +354,7 @@ func _build_single(footprint: PCGBuildingFootprint, master_seed: String,
 		"connectors": connector_data,
 	}))
 	root.set_meta("rejected_decorations", diagnostics["rejected"])
-	return {"root": root, "errors": PackedStringArray()}
+	return {"root": root, "errors": PackedStringArray(), "panels": layout["panels"]}
 
 # 结合点在立面上占用的边内区间；exclusions 元素为 connector.exclusion() 的结果。
 const DOORWAY_DEPTH := 0.45
@@ -480,7 +488,7 @@ func _choose_entrance(polygon: PackedVector2Array, door: PCGBuildingComponentDef
 				continue
 			if _hits_obstacles(bounds, building_id, obstacles):
 				continue
-			if length > best_length:
+			if length > best_length + 0.0001:
 				best_length = length
 				best = {"edge": edge_index, "bay": slot["bay"], "bounds": bounds}
 	return best
@@ -737,7 +745,8 @@ func _build_wall_panels(footprint: PCGBuildingFootprint, polygon: PackedVector2A
 					"close_right": bool(opening.get("close_right", true)),
 				})
 			visual.mesh = MeshFactory.wall_panel(
-				panel_width - gap * 2.0, panel_height - gap * 2.0, local_openings)
+				panel_width - gap * 2.0, panel_height - gap * 2.0, local_openings,
+				Vector2(panel.s0+gap,panel.y0+gap),Vector2(edge.length(),footprint.height()))
 			visual.transform = Transform3D(Basis(Vector3.UP.cross(outward), Vector3.UP, outward), origin)
 			visual.set_meta("edge_index", edge_index)
 		node.add_child(visual)

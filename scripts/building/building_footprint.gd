@@ -7,6 +7,7 @@ extends Resource
 @export_range(1, 12, 1) var floors: int = 3
 @export_range(2.0, 5.0, 0.05) var floor_height: float = 2.6
 @export var seed: int = 1
+@export var interior_design: Dictionary = {"use":"housing","stairs":[],"halls":[]}
 @export var wall_color := Color("bca78c")
 @export var wall_material_id: StringName = &"building/wall/default"
 @export var window_component_id: StringName = &"window_basic"
@@ -111,6 +112,7 @@ func semantic_data() -> Dictionary:
 		"floor_height": floor_height,
 		"seed": seed,
 		"wall_material_id": String(wall_material_id),
+		"interior_design": interior_design.duplicate(true),
 		"use_double_entrance": use_double_entrance,
 		"wall_panel_width": wall_panel_width,
 		"wall_panels_fused": wall_panels_fused,

@@ -1,0 +1,16 @@
+{
+  "waste": {
+    "title": "写实废土", "brief": "风蚀混凝土、氧化钢、褪色编号与修补木板",
+    "walls": ["c5b297", "ad9476", "999887", "bd9f88", "aa9986"],
+    "steel": "554840", "accent": "ae542e", "canopy": "8a744d", "glass": "374343",
+    "roof": "85786a", "ground": "ae9578", "paving": "857d71", "road": "595752",
+    "stripe": "dcb36e", "wear": 0.92, "kit": "salvage"
+  },
+  "boho": {
+    "title": "柴油朋克 × 波西米亚", "brief": "釉色灰泥、铜管机组、条纹织物和宝石色窗框",
+    "walls": ["ecc790", "d48763", "78aca6", "e5af84", "e7d4b0"],
+    "steel": "21555a", "accent": "bc7037", "canopy": "b63448", "glass": "24434d",
+    "roof": "a97154", "ground": "beab90", "paving": "bc9d7b", "road": "756962",
+    "stripe": "f9da9f", "wear": 0.28, "kit": "brass"
+  }
+}

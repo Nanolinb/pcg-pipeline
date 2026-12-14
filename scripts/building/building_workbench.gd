@@ -26,6 +26,7 @@ class FitIconButton extends Button:
 				draw_line(tip, tip - direction * 3.0 + side, color, 1.5, true)
 				draw_line(tip, tip - direction * 3.0 - side, color, 1.5, true)
 
+var initial_selection := ""
 var plan: PCGBuildingPlan
 var catalog := PCGBuildingComponentCatalog.new()
 var generator := PCGBuildingGenerator.new()
@@ -81,6 +82,7 @@ var separate_button: Button
 var detail_fusion_button: Button
 var detail_separate_button: Button
 var interior_button: Button
+var route_dialog := preload("res://scripts/building/interior_editor.gd").new()
 var _interior_preview_id: StringName = &""
 var _interior_camera_backup: Dictionary = {}
 var _interior_material_backup: Dictionary = {}
@@ -115,8 +117,9 @@ func _ready() -> void:
 	_build_environment()
 	_build_camera()
 	catalog.load_from("res://assets/building_components")
-	plan = Plan.demo()
-	_setup_demo_skybridge()
+	if plan == null:
+		plan = Plan.demo()
+		_setup_demo_skybridge()
 	session = BuildingPlanSession.new(plan, _on_session_apply)
 	undo_redo = session.history
 	building_root = Node3D.new()
@@ -129,7 +132,15 @@ func _ready() -> void:
 	add_child(gizmos)
 	_sync_plan()
 	if not plan.footprints.is_empty():
-		_select_footprint(plan.footprints[0].id)
+		var first := plan.get_footprint(initial_selection) if initial_selection != "" else null
+		if first == null:
+			first = plan.footprints[0]
+		_select_footprint(first.id)
+		if initial_selection != "":
+			var mid := (first.polygon[0]+first.polygon[2])*.5
+			camera_target = Vector3(mid.x,first.height()*.5,mid.y)
+			camera_distance = 31
+			plan_editor.fit_to_content()
 	_update_camera()
 
 func _setup_demo_skybridge() -> void:
@@ -249,6 +260,9 @@ func _build_ui() -> void:
 	left.add_child(fusion_mode_option)
 	interior_button = _button(left, "内部结构生成 / 侧视查看", _toggle_interior_preview)
 	interior_button.disabled = true
+	add_child(route_dialog)
+	route_dialog.submitted.connect(_submit_routes)
+	_button(left,"用途 / 楼梯与通道划线",_edit_routes)
 	interior_button.tooltip_text = "选中单栋建筑后可用：正交侧视，外墙与附着组件半透明，再次点击恢复。"
 	_button(left, "删除选中面岛", _delete_selected)
 	_add_hint(left, "Shift+单击可多选建筑；至少两栋轮廓相交/相接时才能融合。")
@@ -371,7 +385,11 @@ func _build_ui() -> void:
 	_button(right, "重置视角 (F)", _reset_camera)
 	_add_heading(right, "工作台切换")
 	_add_hint(right, "当前：建筑平面 / 廊桥（Ctrl/⌘+2）\n切换会重新载入目标工作台。")
-	_button(right, "表面组件（Ctrl/⌘+1）", func(): get_tree().change_scene_to_file("res://scenes/main.tscn"))
+	if initial_selection == "":
+		_button(right, "表面组件（Ctrl/⌘+1）", func(): get_tree().change_scene_to_file("res://scenes/main.tscn"))
+		_button(right, "街区工坊", func(): get_tree().change_scene_to_file("res://scenes/district_workbench.tscn"))
+	else:
+		_button(right, "关闭独立副本", func(): get_window().queue_free())
 	_add_hint(right, "中键平移 · 右键环绕 · 滚轮缩放\n⌘/Ctrl+Z 撤销 · Delete 删除")
 
 func _make_plan_editor() -> PCGBuildingPlanEditor:
@@ -1830,7 +1848,7 @@ func _role_name(role: int) -> String:
 func _input(event: InputEvent) -> void:
 	if event is InputEventKey and event.pressed and not event.echo \
 			and (event.ctrl_pressed or event.meta_pressed) and event.keycode in [KEY_1, KEY_2]:
-		if event.keycode == KEY_1:
+		if event.keycode == KEY_1 and initial_selection == "":
 			get_tree().change_scene_to_file("res://scenes/main.tscn")
 		else:
 			status_label.text = "当前已是建筑平面 / 廊桥工作台；Ctrl/⌘+1 进入表面组件。"
@@ -2011,3 +2029,38 @@ func _exit_tree() -> void:
 		undo_redo.dispose()
 	undo_redo = null
 	session = null
+
+func _edit_routes():
+	var target := plan.get_footprint(selected_id)
+	if not target:
+		status_label.text = "请先选择建筑。"
+		return
+	if target.is_fused():
+		for section in target.fused_sections:
+			if section.id==selected_section_id:
+				target = section
+				break
+		if target.is_fused():
+			status_label.text = "请先在平面图内点选一个来源分区。"
+			return
+	route_dialog.edit(target)
+
+func _submit_routes(id: StringName,spec: Dictionary):
+	var target := plan.get_footprint(selected_id)
+	if not target:
+		return
+	if target.is_fused():
+		for section in target.fused_sections:
+			if section.id==id:
+				target = section
+				break
+	if target.id!=id or target.is_fused():
+		return
+	var before := _plan_snapshot()
+	target.interior_design = spec.duplicate(true)
+	if not _sync_plan():
+		session.restore(before)
+		_sync_plan()
+		return
+	_register_plan_action("编辑建筑用途与室内路线",before,_plan_snapshot())
+	status_label.text = "%s 室内布局已应用，可在内部结构侧视中查看。" % id

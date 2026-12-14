@@ -1,0 +1,196 @@
+extends ConfirmationDialog
+
+const Routes = preload("res://scripts/building/interior_routes.gd")
+signal submitted(section_id: StringName, spec: Dictionary)
+
+var section: PCGBuildingFootprint
+var canvas := Control.new()
+var note := Label.new()
+var draw_mode := "stairs"
+var start := Vector2.ZERO
+var end := Vector2.ZERO
+var drawing := false
+var status := Label.new()
+var stairs_button: Button
+var hall_button: Button
+var program := OptionButton.new()
+var history := []
+var focus := Vector2.ZERO
+var zoom := 1.0
+var solution := {}
+
+func _button(row: HBoxContainer,label: String,fn: Callable) -> Button:
+	var btn := Button.new()
+	btn.text = label
+	btn.pressed.connect(fn)
+	btn.custom_minimum_size.y = 35
+	row.add_child(btn)
+	return btn
+
+func _ready():
+	ok_button_text = "应用布局"
+	cancel_button_text = "取消"
+	var layout := VBoxContainer.new()
+	layout.add_theme_constant_override("separation",10)
+	add_child(layout)
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation",9)
+	layout.add_child(row)
+	for value in Routes.USES.values():
+		program.add_item(value)
+	row.add_child(program)
+	program.item_selected.connect(_change_use)
+	stairs_button = _button(row,"楼梯  ↗",_mode.bind("stairs"))
+	hall_button = _button(row,"通道  ＋",_mode.bind("halls"))
+	_button(row,"撤回上笔",_undo)
+	_button(row,"恢复自动梯",_auto)
+	_button(row,"清空通道",_clear)
+	layout.add_child(note)
+	canvas.custom_minimum_size = Vector2(650,345)
+	canvas.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	canvas.mouse_default_cursor_shape = Control.CURSOR_CROSS
+	canvas.clip_contents = true
+	canvas.draw.connect(_draw_map)
+	canvas.gui_input.connect(_drag)
+	layout.add_child(canvas)
+	layout.add_child(status)
+	confirmed.connect(_submit)
+	_mode("stairs")
+
+func edit(footprint: PCGBuildingFootprint):
+	section = footprint.duplicate(true)
+	title = "室内布局   /   %s   ·   %d 层   ·   层高 %.2f m" % [section.id,section.floors,section.floor_height]
+	history.clear()
+	drawing = false
+	_refresh()
+	popup_centered(Vector2i(774,560))
+
+func _mode(value: String):
+	draw_mode = value
+	stairs_button.disabled = draw_mode=="stairs"
+	hall_button.disabled = draw_mode=="halls"
+
+func _change_use(index: int):
+	_remember()
+	section.interior_design.use = Routes.USES.keys()[index]
+	_refresh()
+
+func _remember():
+	history.append(section.interior_design.duplicate(true))
+
+func _undo():
+	if not history.is_empty():
+		section.interior_design = history.pop_back()
+		_refresh()
+
+func _auto():
+	_remember()
+	section.interior_design.stairs = []
+	_refresh()
+
+func _clear():
+	_remember()
+	section.interior_design.halls = []
+	_refresh()
+
+func _submit():
+	if solution.error=="":
+		submitted.emit(section.id,section.interior_design.duplicate(true))
+
+func _refresh():
+	var spec := section.interior_design
+	program.select(Routes.USES.keys().find(spec.use))
+	solution = Routes.solve(section)
+	var auto := "自动" if spec.stairs.is_empty() else "手绘"
+	note.text = "左键拖线，右键撤回   /   %s梯宽 %.2f m   /   通道宽 %.2f m   /   标准层重复" % [auto,Routes.STAIR[spec.use],Routes.AISLE[spec.use]]
+	status.text = "橙色箭头指向上层，青色通道预留净宽。拖线重设楼梯，通道可连续添加。"
+	if section.floors==1:
+		status.text = "单层建筑只预留梯线，增加楼层后生成梯段。"
+	if solution.error!="" or solution.warning!="":
+		status.text = solution.error+solution.warning
+	status.add_theme_color_override("font_color",Color("ffb27b" if solution.error+solution.warning!="" else "78e3cc"))
+	get_ok_button().disabled = solution.error!=""
+	canvas.queue_redraw()
+
+func project(p: Vector2) -> Vector2:
+	return (p-focus)*zoom+canvas.size*.5
+
+func _map_points(poly: PackedVector2Array) -> PackedVector2Array:
+	var result := PackedVector2Array()
+	for p in poly:
+		result.append(project(p))
+	return result
+
+func _draw_map():
+	if not section:
+		return
+	var polygon := section.normalized_polygon()
+	var bounds := Rect2(polygon[0],Vector2.ZERO)
+	for pt in polygon:
+		bounds = bounds.expand(pt)
+	focus = bounds.get_center()
+	zoom = minf((canvas.size.x-60)/bounds.size.x,(canvas.size.y-48)/bounds.size.y)
+	canvas.draw_rect(Rect2(Vector2.ZERO,canvas.size),Color("101a24"))
+	var pts := _map_points(polygon)
+	canvas.draw_colored_polygon(pts,Color("293e50"))
+	var pitch := maxf(1,ceilf(15/zoom))
+	for i in range(-ceili(canvas.size.x*.5/(pitch*zoom)),ceili(canvas.size.x*.5/(pitch*zoom))+1):
+		var x := canvas.size.x*.5+i*pitch*zoom
+		canvas.draw_line(Vector2(x,0),Vector2(x,canvas.size.y),Color("ffffff13"))
+	for i in range(-ceili(canvas.size.y*.5/(pitch*zoom)),ceili(canvas.size.y*.5/(pitch*zoom))+1):
+		var y := canvas.size.y*.5+i*pitch*zoom
+		canvas.draw_line(Vector2(0,y),Vector2(canvas.size.x,y),Color("ffffff13"))
+	pts.append(pts[0])
+	canvas.draw_polyline(pts,Color("aac1d2"),3,true)
+	canvas.draw_string(ThemeDB.fallback_font,Vector2(14,22),"%.0f m / 格" % pitch,HORIZONTAL_ALIGNMENT_LEFT,-1,14,Color("c4d3dd"))
+	for hall in solution.halls:
+		canvas.draw_colored_polygon(_map_points(hall.zone),Color("35c7b390"))
+		canvas.draw_line(project(hall.a),project(hall.b),Color("82ffe1"),2,true)
+	if not solution.stair.is_empty():
+		var stair: Dictionary = solution.stair
+		var p := _map_points(stair.zone)
+		canvas.draw_colored_polygon(p,Color("bf7640"))
+		var n := ceili(section.floor_height/Routes.MAX_RISE)
+		for i in n:
+			var t := float(i)/n
+			canvas.draw_line(p[0].lerp(p[1],t),p[3].lerp(p[2],t),Color("f3bf85"),1,true)
+		var a := project(stair.a)
+		var b := project(stair.b)
+		canvas.draw_line(a,b,Color.WHITE,3,true)
+		for angle in [-.5,.5]:
+			canvas.draw_line(b,b+(a-b).normalized().rotated(angle)*14,Color.WHITE,3,true)
+	if drawing:
+		var col := Color("ffc67b") if draw_mode=="stairs" else Color("72f2e2")
+		canvas.draw_line(project(start),project(end),col,3,true)
+		canvas.draw_string(ThemeDB.fallback_font,project(end)+Vector2(5,-6),"%.2f m" % start.distance_to(end),HORIZONTAL_ALIGNMENT_LEFT,-1,15,col)
+
+func _drag(event):
+	if event is InputEventMouseMotion and drawing:
+		end = (event.position-canvas.size*.5)/zoom+focus
+		canvas.queue_redraw()
+	if not event is InputEventMouseButton:
+		return
+	if event.button_index==MOUSE_BUTTON_RIGHT and event.pressed:
+		drawing = false
+		_undo()
+	if event.button_index!=MOUSE_BUTTON_LEFT:
+		return
+	var p: Vector2 = (event.position-canvas.size*.5)/zoom+focus
+	if event.pressed:
+		start = p
+		end = p
+		drawing = true
+	elif drawing:
+		drawing = false
+		_remember()
+		var coords := Routes.encode(section,start,p)
+		if draw_mode=="stairs":
+			section.interior_design.stairs = coords
+		else:
+			section.interior_design.halls.append(coords)
+		_refresh()
+		if solution.error!="":
+			var message: String = solution.error
+			_undo()
+			status.text = message
+			status.add_theme_color_override("font_color",Color("ffb27b"))

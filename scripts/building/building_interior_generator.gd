@@ -2,14 +2,15 @@
 class_name PCGBuildingInteriorGenerator
 extends RefCounted
 
+const Routes = preload("res://scripts/building/interior_routes.gd")
 const MeshFactory = preload("res://scripts/building/building_mesh_factory.gd")
 const MeshBuildUtil = preload("res://addons/pcg_shared/mesh_build_util.gd")
 
 const SLAB_THICKNESS := 0.12
-const WALL_THICKNESS := 0.18
+const WALL_THICKNESS := Routes.INSET
 const COLUMN_SIZE := 0.16
 const COLUMN_SPACING := 3.0
-const MAX_STEP_RISE := 0.18
+const MAX_STEP_RISE := Routes.MAX_RISE
 const MAX_LEVEL_DELTA := 2.0
 
 func build(section_resources: Array) -> Dictionary:
@@ -25,46 +26,19 @@ func build(section_resources: Array) -> Dictionary:
 	var material: Material = materials.solid(&"building/interior/slab", Color("9b927f"), 0.9)
 	var column_material: Material = materials.solid(&"building/interior/column", Color("776f61"), 0.88)
 	var step_material: Material = materials.solid(&"building/interior/steps", Color("a79a82"), 0.86)
-	for section in sections:
-		var polygon := section.normalized_polygon()
-		var slab_parts := Geometry2D.offset_polygon(polygon, -WALL_THICKNESS, Geometry2D.JOIN_MITER)
-		for part_index in slab_parts.size():
-			var slab_polygon: PackedVector2Array = slab_parts[part_index]
-			if absf(PCGBuildingFootprint.signed_area(slab_polygon)) < 0.02:
-				continue
-			if PCGBuildingFootprint.signed_area(slab_polygon) < 0.0:
-				slab_polygon.reverse()
-			var slab_mesh := MeshFactory.extrude(slab_polygon, SLAB_THICKNESS)
-			for level in range(1, section.floors):
-				var slab := MeshInstance3D.new()
-				slab.name = "Floor_%s_%d_%d" % [section.id, part_index, level]
-				slab.mesh = slab_mesh
-				slab.material_override = material
-				slab.position.y = section.ground_elevation + float(level) * section.floor_height - SLAB_THICKNESS
-				slab.set_meta("structure_kind", &"floor_slab")
-				slab.set_meta("section_id", section.id)
-				slab.set_meta("floor", level)
-				slab.set_meta("wall_inset", WALL_THICKNESS)
-				slab.set_meta("elevation", section.ground_elevation + float(level) * section.floor_height)
-				root.add_child(slab)
-				slab_count += 1
-				triangle_count += MeshBuildUtil.triangle_count(slab_mesh)
-		var columns := _column_parts(section)
-		if not columns.is_empty():
-			var visual := MeshInstance3D.new()
-			visual.name = "Columns_%s" % section.id
-			visual.mesh = MeshBuildUtil.boxes(columns)
-			visual.material_override = column_material
-			visual.set_meta("structure_kind", &"column_grid")
-			visual.set_meta("section_id", section.id)
-			root.add_child(visual)
-			column_count += columns.size()
-			triangle_count += MeshBuildUtil.triangle_count(visual.mesh)
+	var flights := 0
+	var warnings := PackedStringArray()
+	var cuts := {}
+	var reserved := []
+	var hall_material: Material = materials.solid(&"building/interior/route",Color("449eae"),.86)
 	for first_index in sections.size():
 		for second_index in range(first_index + 1, sections.size()):
 			var first := sections[first_index]
 			var second := sections[second_index]
 			var overlap := _largest_intersection(first.normalized_polygon(), second.normalized_polygon())
+			var touching := overlap.is_empty()
+			if touching:
+				overlap = _shared_landing(first.normalized_polygon(),second.normalized_polygon())
 			if overlap.is_empty():
 				continue
 			var seen: Dictionary = {}
@@ -83,26 +57,110 @@ func build(section_resources: Array) -> Dictionary:
 				if seen.has(key):
 					continue
 				seen[key] = true
-				var steps := _make_steps(overlap, low, high, first.id, second.id)
+				var flight := _make_steps(overlap,low,high,touching,delta)
+				var steps: Array = flight.get("parts",[])
 				if steps.is_empty():
+					warnings.append("%s / %s 缺少错层楼梯空间" % [first.id,second.id])
 					continue
+				var cut: PackedVector2Array = flight.zone
+				var upper := second if delta>0 else first
+				var cut_key := "%s:%d" % [upper.id,roundi(high*1000)]
+				if not cuts.has(cut_key):
+					cuts[cut_key] = []
+				cuts[cut_key].append(cut)
+				reserved.append(cut)
 				var visual := MeshInstance3D.new()
 				visual.name = "FloorSteps_%s_%s_%d" % [first.id, second.id, connections]
 				visual.mesh = MeshBuildUtil.boxes(steps)
 				visual.material_override = step_material
 				visual.set_meta("structure_kind", &"floor_steps")
 				visual.set_meta("from_elevation", low)
+				visual.set_meta("zone",cut)
 				visual.set_meta("to_elevation", high)
 				visual.set_meta("sections", [String(first.id), String(second.id)])
 				root.add_child(visual)
 				connections += 1
 				triangle_count += MeshBuildUtil.triangle_count(visual.mesh)
+	for section in sections:
+		var routes := Routes.solve(section)
+		if routes.error!="" or routes.warning!="":
+			warnings.append("%s %s" % [section.id,routes.error+routes.warning])
+		var polygon := section.normalized_polygon()
+		var slab_parts := Geometry2D.offset_polygon(polygon, -WALL_THICKNESS, Geometry2D.JOIN_MITER)
+		for part_index in slab_parts.size():
+			var slab_polygon: PackedVector2Array = slab_parts[part_index]
+			if absf(PCGBuildingFootprint.signed_area(slab_polygon)) < 0.02:
+				continue
+			if PCGBuildingFootprint.signed_area(slab_polygon) < 0.0:
+				slab_polygon.reverse()
+			var slab_mesh: ArrayMesh
+			for level in range(1, section.floors):
+				var base := section.ground_elevation+level*section.floor_height
+				var holes: Array = cuts.get("%s:%d" % [section.id,roundi(base*1000)],[]).duplicate()
+				if not routes.stair.is_empty():
+					holes.append(routes.stair.zone)
+				slab_mesh = Routes.slab(slab_polygon,holes,SLAB_THICKNESS)
+				if slab_mesh==null:
+					warnings.append("%s 梯洞占满楼板" % section.id)
+					continue
+				var slab := MeshInstance3D.new()
+				slab.set_meta("openings",holes)
+				slab.name = "Floor_%s_%d_%d" % [section.id, part_index, level]
+				slab.mesh = slab_mesh
+				slab.material_override = material
+				slab.position.y = section.ground_elevation + float(level) * section.floor_height - SLAB_THICKNESS
+				slab.set_meta("structure_kind", &"floor_slab")
+				slab.set_meta("section_id", section.id)
+				slab.set_meta("floor", level)
+				slab.set_meta("wall_inset", WALL_THICKNESS)
+				slab.set_meta("elevation", section.ground_elevation + float(level) * section.floor_height)
+				root.add_child(slab)
+				slab_count += 1
+				triangle_count += MeshBuildUtil.triangle_count(slab_mesh)
+		for level in section.floors:
+			var low := section.ground_elevation+level*section.floor_height
+			if not routes.stair.is_empty() and level<section.floors-1:
+				var steps := Routes.parts(routes.stair,low,low+section.floor_height,true)
+				triangle_count += _place(root,section,steps,"stair_flight",level,step_material)
+				flights += 1
+			var strips := []
+			for hall in routes.halls:
+				strips.append_array(Routes.parts(hall,low,low+.027,false))
+			if not strips.is_empty():
+				triangle_count += _place(root,section,strips,"corridor",level,hall_material)
+		var columns := _column_parts(section,routes.zones+reserved)
+		if not columns.is_empty():
+			var visual := MeshInstance3D.new()
+			visual.name = "Columns_%s" % section.id
+			visual.mesh = MeshBuildUtil.boxes(columns)
+			visual.material_override = column_material
+			visual.set_meta("structure_kind", &"column_grid")
+			visual.set_meta("section_id", section.id)
+			root.add_child(visual)
+			column_count += columns.size()
+			triangle_count += MeshBuildUtil.triangle_count(visual.mesh)
+	root.set_meta("stair_flights",flights)
+	root.set_meta("route_warnings",warnings)
 	root.set_meta("slab_count", slab_count)
 	root.set_meta("column_count", column_count)
 	root.set_meta("floor_connection_count", connections)
 	return {"root": root, "triangle_count": triangle_count, "connections": connections}
 
-func _column_parts(section: PCGBuildingFootprint) -> Array:
+func _place(root: Node3D,section: PCGBuildingFootprint,parts: Array,kind: String,level: int,material: Material) -> int:
+	var node := MeshInstance3D.new()
+	node.name = "%s_%s_%d" % [kind,section.id,level]
+	node.set_meta("structure_kind",kind)
+	node.set_meta("section_id",section.id)
+	node.set_meta("floor",level)
+	node.set_meta("use",section.interior_design.use)
+	if kind=="stair_flight":
+		node.set_meta("unit_size",Vector3(parts[0].size.z,section.floor_height,parts[0].size.x*parts.size()))
+	node.material_override = material
+	node.mesh = MeshBuildUtil.boxes(parts)
+	root.add_child(node)
+	return MeshBuildUtil.triangle_count(node.mesh)
+
+func _column_parts(section: PCGBuildingFootprint,zones: Array, anchored := false) -> Array:
 	var polygon := section.normalized_polygon()
 	if polygon.is_empty():
 		return []
@@ -111,11 +169,18 @@ func _column_parts(section: PCGBuildingFootprint) -> Array:
 		bounds = bounds.expand(point)
 	var parts: Array = []
 	var start := bounds.position + Vector2.ONE * 0.45
-	var x: float = ceil(start.x / COLUMN_SPACING) * COLUMN_SPACING
+	var x: float = start.x if anchored else ceil(start.x / COLUMN_SPACING) * COLUMN_SPACING
 	while x <= bounds.end.x - 0.45:
-		var y: float = ceil(start.y / COLUMN_SPACING) * COLUMN_SPACING
+		var y: float = start.y if anchored else ceil(start.y / COLUMN_SPACING) * COLUMN_SPACING
 		while y <= bounds.end.y - 0.45:
-			if Geometry2D.is_point_in_polygon(Vector2(x, y), polygon):
+			var clear := true
+			for zone in zones:
+				for i in 4:
+					var q := Geometry2D.get_closest_point_to_segment(Vector2(x,y),zone[i],zone[(i+1)%4])
+					if q.distance_to(Vector2(x,y))<.13 or Geometry2D.is_point_in_polygon(Vector2(x,y),zone):
+						clear = false
+						break
+			if clear and Geometry2D.is_point_in_polygon(Vector2(x, y), polygon):
 				for level in section.floors:
 					var height := section.floor_height - (SLAB_THICKNESS if level < section.floors - 1 else 0.0)
 					parts.append({
@@ -124,6 +189,10 @@ func _column_parts(section: PCGBuildingFootprint) -> Array:
 					})
 			y += COLUMN_SPACING
 		x += COLUMN_SPACING
+	# In a small fused section the only world-grid column may lie inside
+	# the new stairwell. Try the same pitch anchored to the inset instead.
+	if parts.is_empty() and not anchored and not zones.is_empty():
+		return _column_parts(section,zones,true)
 	return parts
 
 func _nearest_floor_level(section: PCGBuildingFootprint, elevation: float) -> int:
@@ -146,42 +215,69 @@ func _largest_intersection(first: PackedVector2Array, second: PackedVector2Array
 			result = part
 	return result
 
-func _make_steps(overlap: PackedVector2Array, low: float, high: float,
-			first_id: StringName, second_id: StringName) -> Array:
-	var bounds := Rect2(overlap[0], Vector2.ZERO)
-	for point in overlap:
-		bounds = bounds.expand(point)
-	var along_x := bounds.size.x >= bounds.size.y
-	var available_run := maxf(bounds.size.x, bounds.size.y) - 0.3
-	var width := minf(0.9, minf(bounds.size.x, bounds.size.y) - 0.3)
-	if available_run < 0.3 or width < 0.35:
-		return []
-	var count := maxi(1, ceili((high - low) / MAX_STEP_RISE))
-	var rise := (high - low) / float(count)
-	var tread := minf(0.28, available_run / float(count))
-	var run := tread * float(count)
-	var center := _polygon_anchor(overlap)
-	var start := center - (Vector2(run * 0.5, 0.0) if along_x else Vector2(0.0, run * 0.5))
-	var parts: Array = []
-	for index in count:
-		var step_height := rise * float(index + 1)
-		var point := start + (Vector2(tread * (float(index) + 0.5), 0.0) if along_x else Vector2(0.0, tread * (float(index) + 0.5)))
-		parts.append({
-			"size": Vector3(tread + 0.005, step_height, width) if along_x else Vector3(width, step_height, tread + 0.005),
-			"center": Vector3(point.x, low + step_height * 0.5, point.y),
-			"first_section": first_id,
-			"second_section": second_id,
-		})
-	return parts
+func _make_steps(overlap: PackedVector2Array,low: float,high: float,touching: bool,delta: float) -> Dictionary:
+	var bounds := FootprintGeometryOps.polygon_bounds(overlap)
+	var count := ceili((high-low)/MAX_STEP_RISE)
+	var mid := bounds.get_center()
+	var axes := [Vector2.RIGHT,Vector2.DOWN] if bounds.size.x>=bounds.size.y else [Vector2.DOWN,Vector2.RIGHT]
+	if touching:
+		# Shared landing runs from the lower section into the upper one.
+		axes = [(overlap[0]-overlap[3]).normalized()*signf(delta)]
+	else:
+		for i in overlap.size():
+			axes.append((overlap[(i+1)%overlap.size()]-overlap[i]).normalized())
+	for axis in axes:
+		for width in [.9,.58,.38]:
+			for tread in [.28,.235,.20]:
+				var half: Vector2 = axis*tread*count*.5
+				var side: Vector2 = Vector2(-axis.y,axis.x)*width*.5
+				var zone := PackedVector2Array([mid-half-side,mid+half-side,mid+half+side,mid-half+side])
+				if not Geometry2D.clip_polygons(zone,overlap).is_empty():
+					continue
+				var route := {"a":mid-half,"b":mid+half,"width":width}
+				return {"zone":zone,"parts":Routes.parts(route,low,high,true)}
+	return {}
 
-func _polygon_anchor(polygon: PackedVector2Array) -> Vector2:
-	var center := Vector2.ZERO
-	for point in polygon:
-		center += point
-	center /= float(polygon.size())
-	if Geometry2D.is_point_in_polygon(center, polygon):
-		return center
-	var triangles := Geometry2D.triangulate_polygon(polygon)
-	if triangles.is_empty():
-		return polygon[0]
-	return (polygon[triangles[0]] + polygon[triangles[1]] + polygon[triangles[2]]) / 3.0
+# Give edge-contact fusions a landing centred on the shared segment.
+func _shared_landing(a: PackedVector2Array,b: PackedVector2Array) -> PackedVector2Array:
+	for i in a.size():
+		var p := a[i]
+		var edge := a[(i+1)%a.size()]-p
+		var axis := edge.normalized()
+		for j in b.size():
+			var c := b[j]-p
+			var d := b[(j+1)%b.size()]-p
+			if c.dot(axis)<=d.dot(axis) or absf(c.cross(axis))>.001 or absf(d.cross(axis))>.001:
+				continue
+			var low := maxf(0,minf(c.dot(axis),d.dot(axis)))
+			var high := minf(edge.length(),maxf(c.dot(axis),d.dot(axis)))
+			if high-low<1.25:
+				continue
+			var mid := p+axis*(low+high)*.5
+			var normal := Vector2(-axis.y,axis.x)*1.3
+			var w := axis*.6
+			return PackedVector2Array([mid-w-normal,mid+w-normal,mid+w+normal,mid-w+normal])
+	return PackedVector2Array()
+
+func shared_passages(section: PCGBuildingFootprint,sections: Array) -> Array:
+	var out := []
+	var poly := section.normalized_polygon()
+	for other in sections:
+		if section==other or not _largest_intersection(poly,other.normalized_polygon()).is_empty():
+			continue
+		var pad := _shared_landing(poly,other.normalized_polygon())
+		if pad.is_empty():
+			continue
+		var mid := (pad[0]+pad[2])*.5
+		for i in poly.size():
+			var a := poly[i]
+			var b := poly[(i+1)%poly.size()]
+			if Geometry2D.get_closest_point_to_segment(mid,a,b).distance_to(mid)>.002:
+				continue
+			var s := a.distance_to(mid)
+			var width := minf(.58,minf(s,a.distance_to(b)-s)-.2)
+			if width<.35:
+				continue
+			out.append({"edge_index":i,"s0":s-width,"s1":s+width,"y0":0.,
+				"y1":minf(section.height(),other.height()),"depth":WALL_THICKNESS})
+	return out
