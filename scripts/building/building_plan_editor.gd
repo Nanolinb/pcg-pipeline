@@ -34,6 +34,7 @@ var selected_id: StringName = &""
 var selected_ids: Array[StringName] = []
 var selected_section_id: StringName = &""
 var _drag_section_id: StringName = &""
+var _drag_intersection: Dictionary = {}
 var interaction_mode: int = InteractionMode.FOOTPRINT
 var selected_bridge_id: StringName = &""
 var selected_connector_id: StringName = &""
@@ -161,6 +162,7 @@ func _gui_input(event: InputEvent) -> void:
 					vertex_drag_finished.emit(_drag_id)
 					_drag_id = &""
 					_drag_section_id = &""
+					_drag_intersection.clear()
 					_drag_vertex = -1
 				if _drag_connector != &"":
 					connector_move_finished.emit(_drag_connector)
@@ -185,16 +187,20 @@ func _gui_input(event: InputEvent) -> void:
 		elif _drag_vertex >= 0:
 			var footprint := plan.get_footprint(_drag_id)
 			if footprint != null:
-				var target := footprint
-				if not _drag_section_id.is_empty():
-					for section in footprint.fused_sections:
-						if section.id == _drag_section_id:
-							target = section
-							break
 				var point := screen_to_world(event.position)
 				point.x = snappedf(point.x, 0.25)
 				point.y = snappedf(point.y, 0.25)
-				target.polygon[_drag_vertex] = point
+				if not _drag_intersection.is_empty():
+					for participant in _drag_intersection["participants"]:
+						participant["section"].polygon[participant["vertex_index"]] = point
+				else:
+					var target := footprint
+					if not _drag_section_id.is_empty():
+						for section in footprint.fused_sections:
+							if section.id == _drag_section_id:
+								target = section
+								break
+					target.polygon[_drag_vertex] = point
 				footprint_edited.emit(_drag_id)
 				queue_redraw()
 		elif _drag_node >= 0:
@@ -232,6 +238,8 @@ func _handle_footprint_click(position: Vector2, additive: bool = false) -> void:
 		_drag_vertex = vertex_hit["index"]
 		_drag_section_id = vertex_hit.get("section_id", &"")
 		selected_section_id = _drag_section_id
+		if vertex_hit.get("kind", &"source") == &"intersection":
+			_begin_intersection_drag(vertex_hit)
 		footprint_selected.emit(selected_id, false)
 		section_selected.emit(selected_section_id)
 		vertex_drag_started.emit(selected_id)
@@ -254,6 +262,23 @@ func _section_at_point(footprint: PCGBuildingFootprint, point: Vector2) -> Strin
 		if Geometry2D.is_point_in_polygon(point, section.normalized_polygon()):
 			return section.id
 	return &""
+
+func _begin_intersection_drag(hit: Dictionary) -> void:
+	_drag_intersection = {"participants": []}
+	for participant in hit["participants"]:
+		var section: PCGBuildingFootprint = participant["section"]
+		var polygon := section.polygon.duplicate()
+		var edge_index: int = participant["edge_index"]
+		var next := (edge_index + 1) % polygon.size()
+		var vertex_index := edge_index + 1
+		if polygon[edge_index].distance_to(hit["point"]) < 0.0001:
+			vertex_index = edge_index
+		elif polygon[next].distance_to(hit["point"]) < 0.0001:
+			vertex_index = next
+		else:
+			polygon.insert(vertex_index, hit["point"])
+		section.polygon = polygon
+		_drag_intersection["participants"].append({"section": section, "vertex_index": vertex_index})
 
 func _handle_connector_click(position: Vector2) -> void:
 	var connector_hit := _pick_connector(position)
@@ -343,19 +368,66 @@ func _pick_curve_point(position: Vector2) -> Dictionary:
 				best = {"bridge": bridge.id, "position": point}
 	return best
 
+func _fused_intersections(footprint: PCGBuildingFootprint) -> Array:
+	var result: Array = []
+	var seen: Dictionary = {}
+	for first_index in footprint.fused_sections.size():
+		var first: PCGBuildingFootprint = footprint.fused_sections[first_index]
+		for second_index in range(first_index + 1, footprint.fused_sections.size()):
+			var second: PCGBuildingFootprint = footprint.fused_sections[second_index]
+			for first_edge in first.polygon.size():
+				var a := first.polygon[first_edge]
+				var b := first.polygon[(first_edge + 1) % first.polygon.size()]
+				for second_edge in second.polygon.size():
+					var c := second.polygon[second_edge]
+					var d := second.polygon[(second_edge + 1) % second.polygon.size()]
+					var hit: Variant = Geometry2D.segment_intersects_segment(a, b, c, d)
+					if hit == null:
+						continue
+					var point: Vector2 = hit
+					var key := "%d:%d" % [roundi(point.x * 1000.0), roundi(point.y * 1000.0)]
+					if seen.has(key):
+						continue
+					seen[key] = true
+					result.append({
+						"point": point,
+						"participants": [
+							{"section": first, "edge_index": first_edge},
+							{"section": second, "edge_index": second_edge},
+						],
+					})
+	return result
+
+func _source_vertex_visible(footprint: PCGBuildingFootprint, point: Vector2) -> bool:
+	for intersection in _fused_intersections(footprint):
+		if point.distance_to(intersection["point"]) < 0.001:
+			return false
+	var outline := footprint.normalized_polygon()
+	for index in outline.size():
+		var a := outline[index]
+		var b := outline[(index + 1) % outline.size()]
+		if Geometry2D.get_closest_point_to_segment(point, a, b).distance_to(point) < 0.001:
+			return true
+	return false
+
 func _pick_vertex(position: Vector2) -> Dictionary:
 	for footprint in plan.footprints:
 		if footprint == null:
 			continue
 		if footprint.is_fused():
+			for intersection in _fused_intersections(footprint):
+				if world_to_screen(intersection["point"]).distance_to(position) <= 12.0:
+					return {"id": footprint.id, "kind": &"intersection", "index": 0,
+						"point": intersection["point"], "participants": intersection["participants"]}
 			for section in footprint.fused_sections:
 				for index in section.polygon.size():
-					if world_to_screen(section.polygon[index]).distance_to(position) <= 10.0:
-						return {"id": footprint.id, "section_id": section.id, "index": index}
+					if _source_vertex_visible(footprint, section.polygon[index]) \
+							and world_to_screen(section.polygon[index]).distance_to(position) <= 10.0:
+						return {"id": footprint.id, "kind": &"source", "section_id": section.id, "index": index}
 		else:
 			for index in footprint.polygon.size():
 				if world_to_screen(footprint.polygon[index]).distance_to(position) <= 10.0:
-					return {"id": footprint.id, "section_id": &"", "index": index}
+					return {"id": footprint.id, "kind": &"source", "section_id": &"", "index": index}
 	return {}
 
 func _pick_footprint(point: Vector2) -> PCGBuildingFootprint:
@@ -453,8 +525,13 @@ func _draw() -> void:
 				section_outline.append(section_points[0])
 				var section_color := Color("8fe0d0") if section.id == selected_section_id else Color("9cb7bd")
 				draw_polyline(section_outline, section_color, 1.5, true)
-				for point in section_points:
-					draw_circle(point, 4.5 if section.id == selected_section_id else 3.5, section_color)
+				for index in section.polygon.size():
+					if _source_vertex_visible(footprint, section.polygon[index]):
+						draw_circle(section_points[index], 4.5 if section.id == selected_section_id else 3.5, section_color)
+			for intersection in _fused_intersections(footprint):
+				var screen := world_to_screen(intersection["point"])
+				draw_circle(screen, 7.0, Color("ff7967"))
+				draw_circle(screen, 3.5, Color("ffe2c7"))
 		else:
 			for point in points:
 				draw_circle(point, 5.0 if selected else 3.5, Color("ffe29a") if selected else Color("b9d5d8"))

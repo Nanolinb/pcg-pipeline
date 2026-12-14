@@ -381,6 +381,38 @@ func _run() -> void:
 	_check(fused_node.get_node("InteriorStructure").get_meta("slab_count") == 5
 		and int(fused_node.get_node("InteriorStructure").get_meta("column_count")) > 0,
 		"复合建筑必须保留各分区楼板并生成标准柱网")
+	var intersections: Array = workbench.plan_editor._fused_intersections(fused)
+	_check(intersections.size() >= 2 and not workbench.plan_editor._source_vertex_visible(fused, intersections[0]["point"]),
+		"融合内部原始顶点必须隐藏并由交叉节点替代")
+	var intersection_point: Vector2 = intersections[0]["point"]
+	var intersection_press := InputEventMouseButton.new()
+	intersection_press.button_index = MOUSE_BUTTON_LEFT
+	intersection_press.pressed = true
+	intersection_press.position = workbench.plan_editor.world_to_screen(intersection_point)
+	workbench.plan_editor._gui_input(intersection_press)
+	var intersection_motion := InputEventMouseMotion.new()
+	intersection_motion.position = intersection_press.position + Vector2(3.0, 0.0)
+	intersection_motion.relative = Vector2(3.0, 0.0)
+	workbench.plan_editor._gui_input(intersection_motion)
+	var intersection_release := InputEventMouseButton.new()
+	intersection_release.button_index = MOUSE_BUTTON_LEFT
+	intersection_release.pressed = false
+	intersection_release.position = intersection_motion.position
+	workbench.plan_editor._gui_input(intersection_release)
+	var moved_intersection := intersection_point + Vector2(0.25, 0.0)
+	_check(_fused_section(fused, &"fuse_a").polygon.has(moved_intersection)
+		and _fused_section(fused, &"fuse_b").polygon.has(moved_intersection),
+		"拖动交叉节点必须同步更新参与相交的两侧轮廓")
+	workbench.undo_redo.undo()
+	fused = workbench.plan.get_footprint(&"fuse_b")
+	_check(not _fused_section(fused, &"fuse_a").polygon.has(moved_intersection)
+		and not _fused_section(fused, &"fuse_b").polygon.has(moved_intersection),
+		"撤销交叉节点拖动必须同时恢复两侧原始轮廓")
+	workbench.undo_redo.redo()
+	workbench.undo_redo.undo()
+	fused = workbench.plan.get_footprint(&"fuse_b")
+	fused_a = _fused_section(fused, &"fuse_a")
+	fused_b = _fused_section(fused, &"fuse_b")
 	var fused_vertex: Vector2 = fused_a.polygon[0]
 	var fused_outline := fused.polygon.duplicate()
 	var fused_screen: Vector2 = workbench.plan_editor.world_to_screen(fused_vertex)
@@ -390,8 +422,8 @@ func _run() -> void:
 	fused_press.position = fused_screen
 	workbench.plan_editor._gui_input(fused_press)
 	var fused_motion := InputEventMouseMotion.new()
-	fused_motion.position = fused_screen + Vector2(24.0, 0.0)
-	fused_motion.relative = Vector2(24.0, 0.0)
+	fused_motion.position = fused_screen + Vector2(3.0, 0.0)
+	fused_motion.relative = Vector2(3.0, 0.0)
 	workbench.plan_editor._gui_input(fused_motion)
 	var fused_release := InputEventMouseButton.new()
 	fused_release.button_index = MOUSE_BUTTON_LEFT
