@@ -4,10 +4,18 @@
 
 [源代码](https://github.com/Nanolinb/pcg-pipeline/tree/codex/district-workbench) · [逐层剖切截图](https://github.com/Nanolinb/pcg-pipeline/blob/codex/district-workbench/reports/plan-workbench/pcg-floor.jpg) · [室内实拍](https://github.com/Nanolinb/pcg-pipeline/blob/codex/district-workbench/reports/plan-workbench/pcg-inside.jpg) · [侧视截图](https://github.com/Nanolinb/pcg-pipeline/blob/codex/district-workbench/reports/plan-workbench/pcg-section.jpg)
 
+## 追加验收 · 隔墙与门
+
+[平面小窗](https://github.com/Nanolinb/pcg-pipeline/blob/codex/district-workbench/reports/plan-workbench/pcg-door-plan.jpg) · [室内实机](https://github.com/Nanolinb/pcg-pipeline/blob/codex/district-workbench/reports/plan-workbench/pcg-door-room.jpg) · [标准层编辑](https://github.com/Nanolinb/pcg-pipeline/blob/codex/district-workbench/reports/plan-workbench/pcg-wall-editor.jpg)
+
+- 12 × 9 m 示例，原先画到 0.25 m 网格点会与内壁相隔 0.07 m。复测从 0、180、205、250 mm 起笔，结果均贴合 180 mm 处的内壁。斜交测试检查两个墙角，凹角不能跨空连接。
+- 同一面隔墙实测两个门洞，射线穿过空洞，命中洞顶、关闭门扇和恢复后的实墙。覆盖逐层继承、标准层撤回、切分后坐标变换、无效输入、资产预估、重做与保存重开。
+- 第一轮图形复测出现首层输入未生效，增加界面布局等待和首笔坐标断言。冷导入后 18 组门禁全部通过。室内无界面 3008 项，真实窗口连续 4 次各 3014 项通过。数量包括逐三角面断言与截图写入。既有退出资源提示未增加。
+
 ## 一分钟检查
 
 1. 打开街区工坊，选择一栋建筑。点左上小窗的「室内」，再点「＋ 添加三层办公楼示例」。示例追加在原方案旁，可以撤销。会自动选中 2F。
-2. 查看 12 × 9 m 的平面。紫框为从 1F 上来的梯洞，橙色箭头从 2F 通往 3F，青色带为通道。两段浅色隔墙之间留了 1.5 m 门口。下拉切换 1F 和 3F，确认隔墙只在 2F。顶层没有上行梯。
+2. 查看 12 × 9 m 的平面。紫框为从 1F 上来的梯洞，橙色箭头从 2F 通往 3F，青色带为通道。2F 的浅色隔墙两端紧贴外墙内表面。左侧青色虚线为空门洞，右侧橙色实线为带门扇入口。选「实墙」点洞口即可补回墙体。下拉切换 1F 和 3F，确认隔墙只在 2F。顶层没有上行梯。
 3. 回到 2F，选「隔墙」，从通道一侧拖到另一侧。应收到通道冲突提示，白盒保持不变。换到空地画一段，再撤销。选择「恢复标准层」只移除本层覆盖，可以重做或撤销。
 4. 点「主体平面」恢复总图及原相机。在下方点「内部结构生成 / 侧视查看」，检查远侧实墙、楼板和梯段。再切换墙板单元预览，对照洞口。室内相机截图来自测试脚本，工作台提供的是环绕、剖切与侧视。
 
@@ -23,7 +31,7 @@
 | 验证 | 结果 |
 | --- | --- |
 | 冷导入后 tools/run_gate.sh | 全部 18 组通过，含建筑 172 项、墙板 55 项、街区 7737 项和新增室内回归 |
-| run_interior_levels_test.gd | 无界面 2969 项、真实窗口 2972 项。数量含逐三角面朝向检查、几何与射线断言及截图写入 |
+| run_interior_levels_test.gd | 追加验收后无界面 3008 项、真实窗口 3014 项。数量含逐三角面朝向检查、几何与射线断言及截图写入 |
 | 室内小窗 | 实际鼠标事件画上下层异位梯段、通道、分段隔墙。验证无效线、减层、切分回退、旋转后的坐标、撤销、重做、保存重开 |
 | 物理探测 | 从房间内外分别射线命中 0.18 m 厚墙的对应面，洞口可通。对隔墙、门缝、下层、梯洞、踏步、地面、重叠分区再做定点检查 |
 | 原生集成及图形 | 平面集成 118 项、墙板图形 15 项、融合窗口与街区草案图形 30 项通过。另通过 tools/test_district_mcp.py |
@@ -33,4 +41,4 @@
 
 - 这轮验证覆盖几何、局部碰撞和手绘编辑。还没有跑角色胶囊完整上楼下楼、全路线净空、跨多分区导航及疏散验证。复杂重叠的多栋融合仍需人工复核所有错层接口。
 - 直梯放不下时尝试折返梯。两种都放不下会标明楼层。小塔楼等极小轮廓需要扩大，系统不会缩小约定梯宽强行塞入。
-- 手绘梯目前是单跑直梯，折返梯由系统择位。隔墙分段留口，尚无门扇和自动房间分割。正式道路及高架影响控制器留在下一步。
+- 手绘梯目前是单跑直梯，折返梯由系统择位。隔墙可开洞和安装关闭的门扇，暂不含开关动画及自动房间分割。正式道路及高架影响控制器留在下一步。

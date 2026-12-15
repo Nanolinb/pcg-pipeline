@@ -119,6 +119,7 @@ func run():
 	ui.project_path = "user://interior_test_%d.json" % Time.get_ticks_usec()
 	root.add_child(ui)
 	await process_frame
+	await partition_checks()
 	await geometry()
 	await more_checks()
 	var plan := PCGBuildingPlan.new()
@@ -132,7 +133,12 @@ func run():
 	await process_frame
 	check(tools.visible and ui.plan_editor.floor_tools==tools,"inline editor")
 	tools._use(2)
+	# Let the window settle after switching fixtures and changing the toolbar.
+	await process_frame
+	await process_frame
 	await pointer(Vector2(2,2),Vector2(8,2))
+	check(tools.layout.stair.get("a",Vector2.ZERO).is_equal_approx(Vector2(2,2)),
+		"first floor pointer "+str(tools.layout.stair)+" "+tools.hint.text)
 	tools.select_level(1)
 	await pointer(Vector2(9,7),Vector2(3,7))
 	tools._mode("halls")
@@ -185,10 +191,21 @@ func run():
 	await capture("section")
 	ui._toggle_interior_preview()
 	if graphical:
+		var old_fov: float = ui.camera.fov
 		ui.camera.fov = 80.
 		ui.camera.position = Vector3(1.5,1.55,7.9)
 		ui.camera.look_at(Vector3(5.5,1.45,1.))
 		await capture("inside")
+		ui.camera.fov = old_fov
+	ui.floor_tab.pressed.emit()
+	ui.floor_tools.select_level(1)
+	await door_checks()
+	ui.footprint_tab_button.pressed.emit()
+	if graphical:
+		ui.camera.fov = 95.
+		ui.camera.position = Vector3(6.125,4.48,5.78)
+		ui.camera.look_at(Vector3(6.125,4.17,3.25))
+		await capture("door-room")
 	ui.free()
 	await process_frame
 	print("INTERIOR_LEVELS: ","PASS" if failures==0 else "FAIL"," checks=",checks," failed=",failures)
@@ -264,3 +281,110 @@ func more_checks():
 					var p := Vector2(column.center.x,column.center.z)
 					var q := Geometry2D.get_closest_point_to_segment(p,target.polygon[i],target.polygon[(i+1)%target.polygon.size()])
 					check(q.distance_to(p)>.29,"column inset at corners")
+
+func partition_checks():
+	var f := sample()
+	f.floors = 1
+	for mm in [0,180,205,250]:
+		f.interior_design.walls = [[mm,4000,12000-mm,4000]]
+		var route := Routes.solve(f)
+		check(route.error=="" and absf(route.walls[0].a.x-.18)<.001 and absf(route.walls[0].b.x-11.82)<.001,"flush "+str(mm))
+	var diagonal := Routes.wall_path(f,Vector2(0,3),Vector2(12,6))
+	check(not diagonal.is_empty() and diagonal.left and diagonal.right,"diagonal joins")
+	var left_hits := 0
+	for point in diagonal.zone:
+		check(point.x>=.1799 and point.x<=11.8201,"trim entire end faces")
+		if absf(point.x-.18)<.001:
+			left_hits += 1
+	check(left_hits==2,"both sides of diagonal end meet inner face")
+	check(Routes.wall_path(f,Vector2(-2,3),Vector2(11,6)).is_empty(),"no pulling distant points through facade")
+	var l := PCGBuildingPlan.demo().footprints[0]
+	check(Routes.wall_path(l,Vector2(-2,-1.5),Vector2(1.8,.6)).is_empty(),"no shortcut across concave corner")
+	var first := sample(6.,9.).polygon
+	var second := PackedVector2Array([Vector2(12,0),Vector2(12,9),Vector2(6,9),Vector2(6,0)])
+	f.interior_design.walls = [{"line":[7000,4000,12000,4000],"doors":[{"at":2000,"kind":"leaf"}]}]
+	var divided := Routes.split(f,first,second)
+	check(divided.error=="","split with attached door "+divided.error)
+	if divided.error=="":
+		var room := f.duplicate(true) as PCGBuildingFootprint
+		room.polygon = second
+		room.interior_design = divided.second
+		var door: Dictionary = Routes.solve(room).walls[0].doors[0]
+		check(door.kind=="leaf" and door.a.is_equal_approx(Vector2(8.5,4)),"rotated frame keeps door")
+	for invalid in [[],[{}],[{"at":"1000","kind":"leaf"}],[{"at":900,"kind":"bad"}],
+			[{"at":500,"kind":"open"}],[{"at":1100,"kind":"leaf"},{"at":2000,"kind":"open"}]]:
+		f.interior_design.walls[0].doors = invalid
+		check(Routes.solve(f).error!="","reject malformed or conflicting opening "+str(invalid))
+	f.interior_design.walls = [{"line":[0,4000,12000,4000],"doors":[{"at":5000,"kind":"open"}]},[5000,2000,5000,6000]]
+	check(Routes.solve(f).error!="","door cannot be blocked by second partition")
+	f.interior_design.walls = [[0,4000,12000,4000]]
+	var edited := f.interior_design.duplicate(true)
+	check(Routes.set_door(edited,0,Routes.solve(f).walls,Vector2(6,4),"open",.1)=="" and edited.walls[0] is Array,"override inherited wall only")
+	var editor = ui.route_dialog
+	editor.edit(f)
+	editor._mode("walls")
+	await process_frame
+	await process_frame
+	editor.wall_tools.choose("leaf")
+	var click := InputEventMouseButton.new()
+	click.button_index = MOUSE_BUTTON_LEFT
+	click.pressed = true
+	click.position = editor.project(Vector2(6,4))
+	editor._drag(click)
+	check(editor.solution.walls[0].doors.size()==1 and editor.solution.walls[0].doors[0].kind=="leaf","standard layer door")
+	await capture("wall-editor")
+	editor._undo()
+	check(editor.solution.walls[0].doors.is_empty(),"standard layer undo")
+	editor.hide()
+
+func door_checks():
+	var tools = ui.floor_tools
+	tools._mode("walls")
+	tools._clear()
+	await pointer(Vector2(.25,3.25),Vector2(12,3.25))
+	check(tools.layout.walls.size()==1 and tools.layout.walls[0].left and tools.layout.walls[0].right,"snap in plan")
+	var solid := Doc.revision(ui.plan)
+	tools.wall_tools.buttons.open.pressed.emit()
+	var gap := Vector2(4.5,3.25)
+	var leaf := Vector2(7.75,3.25)
+	await pointer(gap,gap)
+	await physics_frame
+	await physics_frame
+	check(ray(Vector3(gap.x,4.,3.),Vector3(gap.x,4.,3.6)).is_empty(),"open door passes")
+	check(not ray(Vector3(gap.x,5.45,3.),Vector3(gap.x,5.45,3.6)).is_empty(),"lintel remains")
+	check(not ray(Vector3(.20,4.,3.),Vector3(.20,4.,3.6)).is_empty(),"contact at inside skin")
+	tools.wall_tools.buttons.leaf.pressed.emit()
+	await pointer(leaf,leaf)
+	await capture("door-plan")
+	await physics_frame
+	await physics_frame
+	var hit_leaf := ray(Vector3(leaf.x,4.,3.),Vector3(leaf.x,4.,3.6))
+	check(not hit_leaf.is_empty() and hit_leaf.collider.get_parent().get_meta("structure_kind")=="door_leaf","closed leaf blocks")
+	check(tools.layout.walls[0].doors.size()==2,"two holes on one segment")
+	var both := Doc.revision(ui.plan)
+	var report: Dictionary = ui.assets.forecast(ui.plan,ui.building_nodes,ui.catalog)
+	check(report.error=="" and report.requirements.filter(func(r): return r.family=="interior_door_leaf").size()==1,"leaf forecast")
+	ui._save_plan()
+	var restored := Doc.read(ui.catalog,ui.project_path)
+	check(restored.error=="" and Doc.revision(restored.plan)==both,"door save/reload")
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(ui.project_path))
+	await pointer(Vector2(.35,3.25),Vector2(.35,3.25))
+	check(Doc.revision(ui.plan)==both,"reject opening too close to end")
+	await pointer(gap,gap)
+	await physics_frame
+	await physics_frame
+	check(not ray(Vector3(gap.x,4.,3.),Vector3(gap.x,4.,3.6)).is_empty(),"replace gap with door")
+	ui.undo_redo.undo()
+	check(Doc.revision(ui.plan)==both,"door undo")
+	ui.undo_redo.redo()
+	tools.wall_tools.buttons.solid.pressed.emit()
+	await pointer(gap,gap)
+	await pointer(leaf,leaf)
+	check(Doc.revision(ui.plan)==solid,"restore both to solid")
+	await physics_frame
+	await physics_frame
+	check(not ray(Vector3(gap.x,4,3.),Vector3(gap.x,4,3.6)).is_empty(),"restored solid blocks")
+	ui.undo_redo.undo()
+	ui.undo_redo.undo()
+	ui.undo_redo.undo()
+	check(Doc.revision(ui.plan)==both,"restore open and closed pair")

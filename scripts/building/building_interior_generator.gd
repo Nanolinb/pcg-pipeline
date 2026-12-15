@@ -27,6 +27,7 @@ func build(section_resources: Array) -> Dictionary:
 	var column_material: Material = materials.solid(&"building/interior/column", Color("776f61"), 0.88)
 	var step_material: Material = materials.solid(&"building/interior/steps", Color("a79a82"), 0.86)
 	var wall_material: Material = materials.solid(&"building/interior/partitions",Color("b7cac6"),.92)
+	var leaf_material: Material = materials.solid(&"building/interior/leaf",Color("ad6436"),.8)
 	var flights := 0
 	var warnings := PackedStringArray()
 	var cuts := {}
@@ -133,19 +134,8 @@ func build(section_resources: Array) -> Dictionary:
 				stair.set_meta("unit_size",Vector3(flight.width,section.floor_height,flight.a.distance_to(flight.b)))
 				stair.set_meta("zone",flight.zone)
 				flights += 1
-			var wall_index := 0
-			for wall in layout.walls:
-				var delta: Vector2 = wall.b-wall.a
-				var mid: Vector2 = (wall.a+wall.b)*.5
-				var h := section.floor_height-(SLAB_THICKNESS if level+1<section.floors else 0.)
-				var size := Vector3(delta.length(),h,wall.width)
-				var box := {"center":Vector3(mid.x,low+h*.5,mid.y),"size":size,"basis":Basis(Vector3.UP,-delta.angle())}
-				triangle_count += _place(root,section,[box],"partition",level,wall_material)
-				var partition := root.get_child(-1)
-				partition.name = "Partition_%s_%d_%d" % [section.id,level,wall_index]
-				wall_index += 1
-				partition.set_meta("unit_size",size)
-				partition.set_meta("zone",wall.zone)
+			for index in layout.walls.size():
+				triangle_count += _partition(root,section,layout.walls[index],level,index,low,wall_material,leaf_material)
 			var strips := []
 			for hall in layout.halls:
 				strips.append_array(Routes.parts(hall,low,low+.027,false))
@@ -172,6 +162,73 @@ func build(section_resources: Array) -> Dictionary:
 	root.set_meta("column_count", column_count)
 	root.set_meta("floor_connection_count", connections)
 	return {"root": root, "triangle_count": triangle_count, "connections": connections}
+
+func _partition(root: Node3D, section: PCGBuildingFootprint, wall: Dictionary, level: int,
+		index: int, low: float, material: Material, leaf_material: Material) -> int:
+	var h := section.floor_height-(SLAB_THICKNESS if level+1<section.floors else 0.)
+	var clear := minf(2.1,h-.10)
+	var name := "Partition_%s_%d_%d" % [section.id,level,index]
+	var surface := SurfaceTool.new()
+	surface.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for pier in wall.solid:
+		surface.append_from(MeshFactory.extrude(pier,h),0,Transform3D.IDENTITY)
+	var count := 0
+	var axis: Vector2 = wall.axis
+	var basis := Basis(Vector3.UP,-axis.angle())
+	for i in wall.doors.size():
+		var door: Dictionary = wall.doors[i]
+		var center: Vector2 = (door.a+door.b)*.5
+		var pos := Vector3(center.x,0.,center.y)
+		var lintel := BoxMesh.new()
+		lintel.size = Vector3(Routes.DOOR_WIDTH,h-clear,wall.width)
+		surface.append_from(lintel,0,Transform3D(basis,pos+Vector3.UP*(clear+h)*.5))
+		if door.kind=="leaf":
+			var size := Vector3(Routes.DOOR_WIDTH,clear,.045)
+			var panel := {"size":size,"center":pos+Vector3.UP*(low+clear*.5),"basis":basis}
+			count += _place(root,section,[panel],"door_leaf",level,leaf_material)
+			var leaf := root.get_child(-1)
+			leaf.name = name+"_Door_%d" % i
+			leaf.set_meta("unit_size",size)
+			count += _door_trim(leaf,pos+Vector3.UP*low,basis,clear)
+	var partition := MeshInstance3D.new()
+	partition.mesh = surface.commit()
+	partition.name = name
+	partition.position.y = low
+	partition.material_override = material
+	partition.set_meta("structure_kind",&"partition")
+	partition.set_meta("section_id",section.id)
+	partition.set_meta("floor",level)
+	partition.set_meta("use",section.interior_design.use)
+	partition.set_meta("unit_size",Vector3(wall.a.distance_to(wall.b),h,wall.width))
+	partition.set_meta("zone",wall.zone)
+	var cuts := PackedStringArray()
+	for door in wall.doors:
+		cuts.append(str(roundi((door.a-wall.a).dot(axis)*1000)))
+	partition.set_meta("opening_offsets",cuts)
+	root.add_child(partition)
+	return count+MeshBuildUtil.triangle_count(partition.mesh)
+
+# Trim sits on the two wall faces. Only the closed panel blocks movement.
+func _door_trim(leaf: Node,origin: Vector3,basis: Basis,h: float) -> int:
+	var parts := []
+	var w := Routes.DOOR_WIDTH
+	for side in [-1.,1.]:
+		var z: float = side*(Routes.PARTITION*.5+.012)
+		for edge in [-1.,1.]:
+			parts.append({"size":Vector3(.055,h,.024),"center":Vector3((w+.055)*.5*edge,h*.5,z)})
+		parts.append({"size":Vector3(w+.11,.055,.024),"center":Vector3(0,h+.0275,z)})
+		parts.append({"size":Vector3(.065,.16,.024),"center":Vector3(.38,.94,.034*side)})
+		parts.append({"size":Vector3(.028,.028,.055),"center":Vector3(.38,.97,.066*side)})
+		parts.append({"size":Vector3(.145,.026,.025),"center":Vector3(.32,.97,.09*side)})
+	var trim := MeshInstance3D.new()
+	trim.name = "DoorTrim"
+	trim.transform = Transform3D(basis,origin)
+	trim.mesh = MeshBuildUtil.boxes(parts)
+	trim.material_override = preload("res://addons/pcg_shared/pcg_material_access.gd").library().solid(
+		&"building/interior/door_trim",Color("414d53"),.55,.3)
+	trim.set_meta("structure_kind",&"door_trim")
+	leaf.add_child(trim)
+	return MeshBuildUtil.triangle_count(trim.mesh)
 
 func _place(root: Node3D,section: PCGBuildingFootprint,parts: Array,kind: String,level: int,material: Material) -> int:
 	var node := MeshInstance3D.new()
@@ -206,9 +263,12 @@ func _column_parts(section: PCGBuildingFootprint,zones: Array, anchored := false
 					clear = false
 					break
 			for zone in zones:
-				for i in 4:
-					var q := Geometry2D.get_closest_point_to_segment(Vector2(x,y),zone[i],zone[(i+1)%4])
-					if q.distance_to(Vector2(x,y))<.13 or Geometry2D.is_point_in_polygon(Vector2(x,y),zone):
+				if Geometry2D.is_point_in_polygon(center,zone):
+					clear = false
+					break
+				for i in zone.size():
+					var q := Geometry2D.get_closest_point_to_segment(center,zone[i],zone[(i+1)%zone.size()])
+					if q.distance_to(center)<.13:
 						clear = false
 						break
 			if clear and Geometry2D.is_point_in_polygon(Vector2(x, y), polygon):

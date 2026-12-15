@@ -1,6 +1,8 @@
 extends VBoxContainer
 
 const Routes = preload("res://scripts/building/interior_routes.gd")
+const Editor = preload("res://scripts/building/interior_editor.gd")
+var wall_tools := Editor.WallTools.new()
 var host
 var view: PCGBuildingPlanEditor
 var section: PCGBuildingFootprint
@@ -10,6 +12,7 @@ var layout := {}
 var selector := OptionButton.new()
 var program := OptionButton.new()
 var hint := Label.new()
+var clear_button: Button
 var modes := {}
 var start := Vector2.ZERO
 var end := Vector2.ZERO
@@ -40,7 +43,12 @@ func setup(workbench, editor: PCGBuildingPlanEditor):
 		var label: String = {"stairs":"上行梯","halls":"通道","walls":"隔墙"}[field]
 		modes[field] = _add(row,label,_mode.bind(field))
 		modes[field].toggle_mode = true
-	_add(row,"清除此类",_clear)
+	clear_button = _add(row,"清除此类",_clear)
+	add_child(wall_tools)
+	wall_tools.changed.connect(func():
+		if visible:
+			_mode(mode)
+			view.queue_redraw())
 	hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	hint.add_theme_font_size_override("font_size",13)
 	add_child(hint)
@@ -87,6 +95,7 @@ func enter():
 	host.attachment_button.disabled = true
 	host.tool_scroll.hide()
 	host.plan_hint.hide()
+	wall_tools.choose("draw")
 	show()
 	level = 0
 	mode = "stairs"
@@ -110,7 +119,8 @@ func example():
 	studio.polygon = PackedVector2Array([a,a+Vector2(12,0),a+Vector2(12,9),a+Vector2(0,9)])
 	studio.floor_height = 3.
 	studio.interior_design = {"use":"office","stairs":[2000,2000,8000,2000],"halls":[[1000,4500,11000,4500]],
-		"levels":{"1":{"stairs":[9000,7000,3000,7000],"walls":[[1000,3250,5000,3250],[6500,3250,11000,3250]]}}}
+		"levels":{"1":{"stairs":[9000,7000,3000,7000],"walls":[{"line":[0,3250,12000,3250],
+			"doors":[{"at":4500,"kind":"open"},{"at":7750,"kind":"leaf"}]}]}}}
 	next.footprints.append(studio)
 	if next.site.has("road") and host._road_conflict(next):
 		_message("示例位置与道路冲突，请调整道路后再试",true)
@@ -195,7 +205,7 @@ func _slice(node: Node,cut: float,palette: Dictionary):
 	if node is MeshInstance3D and node.visible:
 		var kind := String(node.get_meta("structure_kind",node.get_meta("wall_role","")))
 		var color: Color = {"stair_flight":Color("edab61"),"floor_steps":Color("edab61"),
-			"corridor":Color("35bda9"),"partition":Color("e0e7dc"),"interior":Color("c6d2d6"),
+			"corridor":Color("35bda9"),"partition":Color("e0e7dc"),"door_leaf":Color("f19c49"),"door_trim":Color("33434b"),"interior":Color("c6d2d6"),
 			"floor_slab":Color("647582"),"building_caps":Color("647582")}.get(kind,Color("9aabae"))
 		if not palette.has(color):
 			var mat := ShaderMaterial.new()
@@ -227,9 +237,14 @@ func _mode(value: String):
 	dragging = false
 	for key in modes:
 		modes[key].set_pressed_no_signal(key==mode)
-	var label: String = {"stairs":"起点 → 上层，最短 %.2f m" % (.21*ceili(section.floor_height/Routes.MAX_RISE)),
-		"halls":"通道净宽 %.2f m" % Routes.AISLE[section.interior_design.use],"walls":"隔墙厚 0.12 m，分段留门"}[mode]
-	_message(label+"   ·   紫色为下层梯洞\n"+(layout.warning if layout.warning!="" else "拖线只改本层，整栋用下方标准层编辑。"),layout.warning!="")
+	wall_tools.visible = mode=="walls"
+	clear_button.text = {"stairs":"自动梯","halls":"清空通道","walls":"清空隔墙"}[mode]
+	clear_button.visible = mode!="walls" or wall_tools.action=="draw"
+	var use: String = section.interior_design.use
+	var label: String = {"stairs":"梯宽 %.2f m · 直跑最短 %.2f m" % [Routes.STAIR[use],.21*ceili(section.floor_height/Routes.MAX_RISE)],
+		"halls":"预留通道 %.2f m · 柱、墙、楼梯避让" % Routes.AISLE[use],"walls":wall_tools.HINTS[wall_tools.action]}[mode]
+	var tip := "青色虚线为空洞，橙色实线为门扇。" if mode=="walls" else "紫色为下层梯洞，拖线只改本层。"
+	_message(label+"\n"+(layout.warning if layout.warning!="" else tip),layout.warning!="")
 
 func _use(index: int):
 	var spec := section.interior_design.duplicate(true)
@@ -267,7 +282,18 @@ func handle(event: InputEvent) -> bool:
 	if event is InputEventMouseMotion and dragging:
 		end = view.screen_to_world(event.position).snapped(Vector2.ONE*.25)
 	elif event is InputEventMouseButton and event.button_index==MOUSE_BUTTON_LEFT:
-		end = view.screen_to_world(event.position).snapped(Vector2.ONE*.25)
+		var point := view.screen_to_world(event.position)
+		if mode=="walls" and wall_tools.action!="draw":
+			if event.pressed:
+				var spec := section.interior_design.duplicate(true)
+				var error := Routes.set_door(spec,level,layout.walls,point,wall_tools.action,
+					clampf(9./view._pixels_per_meter(),.08,.55))
+				if error!="":
+					_message(error,true)
+				else:
+					_commit(spec)
+			return true
+		end = point.snapped(Vector2.ONE*.25)
 		if event.pressed:
 			dragging = true
 			start = end
@@ -292,8 +318,10 @@ func paint():
 		view.draw_colored_polygon(path,Color("97adb9" if shape==poly else "203744de"))
 		path.append(path[0])
 		view.draw_polyline(path,Color("c8dfe3"),1.2,true)
-	preload("res://scripts/building/interior_editor.gd").paint_routes(view,layout,view.world_to_screen,section.floor_height)
-	if dragging:
+	Editor.paint_routes(view,layout,view.world_to_screen,section.floor_height)
+	if dragging and mode=="walls":
+		Editor.paint_wall_preview(view,section,start,end,view.world_to_screen)
+	elif dragging:
 		var a := view.world_to_screen(start)
 		var b := view.world_to_screen(end)
 		view.draw_line(a,b,Color.WHITE,3,true)

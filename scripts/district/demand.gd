@@ -64,7 +64,12 @@ static func _collect_stairs(root: Node3D,out: Array) -> void:
 		return
 	for part in root.get_node("InteriorStructure").get_children():
 		if part.get_meta("structure_kind","")==&"partition":
-			out.append(_slot(String(part.name),"partition","室内隔墙",part.get_meta("unit_size"),"walls"))
+			var offsets: PackedStringArray = part.get_meta("opening_offsets",PackedStringArray())
+			var family := "partition" if offsets.is_empty() else "partition_open_"+ "_".join(offsets)
+			var label := "室内隔墙" if offsets.is_empty() else "开洞隔墙 · %d 洞" % offsets.size()
+			out.append(_slot(String(part.name),family,label,part.get_meta("unit_size"),"walls"))
+		if part.get_meta("structure_kind","")==&"door_leaf":
+			out.append(_slot(String(part.name),"interior_door_leaf","室内门扇",part.get_meta("unit_size"),"door"))
 		if part.get_meta("structure_kind","")==&"stair_flight":
 			var folded: bool = part.get_meta("folded",false)
 			out.append(_slot("%s:stair:%d" % [part.get_meta("section_id"),part.get_meta("floor")],

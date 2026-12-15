@@ -132,7 +132,7 @@ func sync(design, build, selected: String):
 					var kind := String(part.get_meta("structure_kind",""))
 					var floor_index := int(part.get_meta("floor",0))
 					var upper: int = mini(1,build.entries[id].footprint.floors-1)
-					part.visible = not open or (kind in ["floor_slab","corridor","partition"] and floor_index==upper) or (kind=="stair_flight" and floor_index==0)
+					part.visible = not open or (kind in ["floor_slab","corridor","partition","door_leaf"] and floor_index==upper) or (kind=="stair_flight" and floor_index==0)
 					if kind=="stair_flight":
 						if not part.has_meta("paint"):
 							part.set_meta("paint",part.material_override)

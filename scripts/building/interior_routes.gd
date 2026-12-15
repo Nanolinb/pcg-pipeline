@@ -56,6 +56,150 @@ static func _free(route: Dictionary,halls: Array) -> bool:
 const PARTITION = .12
 const LANDING = .48
 
+# Wall endpoints snap to the actual inside face. The guide stays in its
+# original frame, so opening offsets survive moves, rotations and splits.
+const SNAP = .32
+const DOOR_WIDTH = 1.
+const JAMB = .12
+
+static func _strip(a: Vector2,b: Vector2,width: float) -> PackedVector2Array:
+	var axis := (b-a).normalized()
+	var side := Vector2(-axis.y,axis.x)*width*.5
+	return PackedVector2Array([a-side,b-side,b+side,a+side])
+
+static func wall_path(f,a: Vector2,b: Vector2) -> Dictionary:
+	if a.distance_to(b)<.1:
+		return {}
+	var axis := (b-a).normalized()
+	var probe := PackedVector2Array([a-axis*(SNAP+.01),b+axis*(SNAP+.01)])
+	for room in Geometry2D.offset_polygon(f.normalized_polygon(),-INSET,Geometry2D.JOIN_MITER):
+		for segment in Geometry2D.intersect_polyline_with_polygon(probe,room):
+			var first: Vector2 = segment[0]
+			var last: Vector2 = segment[-1]
+			if (last-first).dot(axis)<0:
+				var temp := first
+				first = last
+				last = temp
+			var left := first.distance_to(a)<=SNAP+.001
+			var right := last.distance_to(b)<=SNAP+.001
+			if not left and (first-a).dot(axis)>0 or not right and (last-b).dot(axis)<0:
+				continue
+			var p := first if left else a
+			var q := last if right else b
+			if (q-p).dot(axis)<.4999:
+				continue
+			# Trim the *full thickness*, including diagonal end faces. A strip
+			# across a courtyard must never turn into two disconnected walls.
+			var shape := _strip(p-axis*(.5 if left else 0.),q+axis*(.5 if right else 0.),PARTITION)
+			var pieces := Geometry2D.intersect_polygons(shape,room)
+			if pieces.size()!=1:
+				continue
+			var zone: PackedVector2Array = pieces[0]
+			if PCGBuildingFootprint.signed_area(zone)<0:
+				zone.reverse()
+			return {"a":p,"b":q,"width":PARTITION,"zone":zone,"origin":a,"axis":axis,
+				"left":left,"right":right,"doors":[],"solid":[]}
+	return {}
+
+static func _pier(wall: Dictionary,a: Vector2,b: Vector2):
+	var start := a
+	var end := b
+	if a.is_equal_approx(wall.a):
+		start -= wall.axis*.51
+	if b.is_equal_approx(wall.b):
+		end += wall.axis*.51
+	for shape in Geometry2D.intersect_polygons(wall.zone,_strip(start,end,PARTITION+.02)):
+		if PCGBuildingFootprint.signed_area(shape)<0:
+			shape.reverse()
+		wall.solid.append(shape)
+
+static func _openings(wall: Dictionary,doors: Array) -> String:
+	if doors.size()>16:
+		return "一段隔墙最多 16 个门洞"
+	var cursor: Vector2 = wall.a
+	for door in doors:
+		if not door is Dictionary or door.size()!=2 or door.get("kind") not in ["open","leaf"]:
+			return "门洞类型错误"
+		var mm: Variant = door.get("at")
+		if not (mm is int or mm is float) or not is_finite(mm) or mm!=floor(mm) or mm<0 or mm>3000000:
+			return "门洞位置错误"
+		door.at = int(mm)
+		var center: Vector2 = wall.origin+wall.axis*door.at*.001
+		var a: Vector2 = center-wall.axis*DOOR_WIDTH*.5
+		var b: Vector2 = center+wall.axis*DOOR_WIDTH*.5
+		if (a-cursor).dot(wall.axis)<JAMB-.0001 or (wall.b-b).dot(wall.axis)<JAMB-.0001:
+			return "门洞宽 1 m，距墙端和其他洞口至少 0.12 m"
+		var zone := _strip(a,b,PARTITION-.002)
+		if not Geometry2D.clip_polygons(zone,wall.zone).is_empty():
+			return "门洞超出墙面，请向中间移动"
+		_pier(wall,cursor,a)
+		wall.doors.append({"a":a,"b":b,"kind":door.kind,"zone":zone})
+		cursor = b
+	if doors.is_empty():
+		wall.solid.append(wall.zone)
+	else:
+		_pier(wall,cursor,wall.b)
+	return ""
+
+# Legacy walls are four integers. Only walls with openings need extra fields.
+static func _wall(f,item: Variant) -> Dictionary:
+	var coords: Variant = item
+	var doors := []
+	if item is Dictionary:
+		if item.size()!=2 or not item.get("doors") is Array or item.doors.is_empty():
+			return {"error":"门洞数据错误"}
+		coords = item.get("line")
+		doors = item.doors
+	if not _valid_line(coords):
+		return {"error":"隔墙坐标错误"}
+	var guide := line(f,coords,PARTITION)
+	var wall := wall_path(f,guide.a,guide.b)
+	if wall.is_empty():
+		return {"error":"隔墙须在房间内连续延伸至少 0.5 m"}
+	wall.error = _openings(wall,doors)
+	return wall
+
+static func set_door(spec: Dictionary,level: int,walls: Array,point: Vector2,kind: String,tolerance: float) -> String:
+	var index := -1
+	var distance := tolerance
+	for i in walls.size():
+		var q := Geometry2D.get_closest_point_to_segment(point,walls[i].a,walls[i].b)
+		if point.distance_to(q)<=distance:
+			distance = q.distance_to(point)
+			index = i
+	if index<0:
+		return "请点在隔墙或已有门洞上"
+	var wall: Dictionary = walls[index]
+	var items: Array = effective(spec,level).walls.duplicate(true)
+	var item: Variant = items[index]
+	var coords: Array = item.line if item is Dictionary else item
+	var doors: Array = item.doors if item is Dictionary else []
+	var at := roundi((point-wall.origin).dot(wall.axis)*1000.)
+	var hit := -1
+	for i in doors.size():
+		if absf(doors[i].at-at)<=DOOR_WIDTH*500.+1:
+			hit = i
+			break
+	if kind=="solid":
+		if hit<0:
+			return "请点击要补回实墙的门洞"
+		doors.remove_at(hit)
+	elif hit>=0:
+		doors[hit].kind = kind
+	else:
+		doors.append({"at":at,"kind":kind})
+		doors.sort_custom(func(x,y): return x.at<y.at)
+	items[index] = coords if doors.is_empty() else {"line":coords,"doors":doors}
+	if level<0:
+		spec.walls = items
+	else:
+		if not spec.has("levels"):
+			spec.levels = {}
+		if not spec.levels.has(str(level)):
+			spec.levels[str(level)] = {}
+		spec.levels[str(level)].walls = items
+	return ""
+
 static func effective(spec: Dictionary, level: int) -> Dictionary:
 	var merged := {"use":spec.use,"stairs":spec.stairs,"halls":spec.halls,"walls":spec.get("walls",[])}
 	if level >= 0:
@@ -102,18 +246,24 @@ static func split(source: PCGBuildingFootprint,first: PackedVector2Array,second:
 				var target: Dictionary = room.interior_design if scope=="" else room.interior_design.levels[scope]
 				target[field] = []
 			var width: float = {"stairs":STAIR[spec.use],"walls":PARTITION,"halls":AISLE[spec.use]}[field]
-			for coords in [input[field]] if field=="stairs" else input[field]:
+			for item in [input[field]] if field=="stairs" else input[field]:
+				var coords: Array = item.line if item is Dictionary else item
 				var route := line(source,coords,width)
 				var placed := false
 				for room in rooms:
-					if not _fits(room,route,LANDING if field=="stairs" else 0.):
+					if field=="walls":
+						var original := _wall(source,item)
+						var clipped := wall_path(room,route.a,route.b)
+						if clipped.is_empty() or clipped.a.distance_to(original.a)>.002 or clipped.b.distance_to(original.b)>.002:
+							continue
+					elif not _fits(room,route,LANDING if field=="stairs" else 0.):
 						continue
 					var target: Dictionary = room.interior_design if scope=="" else room.interior_design.levels[scope]
 					var mapped := encode(room,route.a,route.b)
 					if field=="stairs":
 						target[field] = mapped
 					else:
-						target[field].append(mapped)
+						target[field].append({"line":mapped,"doors":item.doors.duplicate(true)} if item is Dictionary else mapped)
 					placed = true
 					break
 				if not placed:
@@ -192,11 +342,20 @@ static func _solve_floor(f,spec: Dictionary,incoming: Dictionary,up: bool) -> Di
 	for field in ["halls","walls"]:
 		var wall: bool = field=="walls"
 		for coords in spec[field]:
-			if not _valid_line(coords):
-				return _empty("划线坐标错误")
-			var route := line(f,coords,PARTITION if wall else AISLE[spec.use])
-			if route.a.distance_to(route.b)<.5 or not _fits(f,route,0):
-				return _empty("线段需至少 0.5 m，且完整落在内墙以内")
+			var route: Dictionary
+			if wall:
+				route = _wall(f,coords)
+				if route.error!="":
+					return _empty(route.error)
+				for previous in out.walls:
+					if not _free(previous,route.doors) or not _free(route,previous.doors):
+						return _empty("门洞与其他隔墙相交")
+			else:
+				if not _valid_line(coords):
+					return _empty("通道坐标错误")
+				route = line(f,coords,AISLE[spec.use])
+				if route.a.distance_to(route.b)<.5 or not _fits(f,route,0):
+					return _empty("通道需至少 0.5 m，且完整落在内墙以内")
 			if wall and not _free(route,out.halls):
 				return _empty("隔墙不能截断通道")
 			if not incoming.is_empty() and not _free(route,[_padded(incoming,LANDING if wall else 0.)]):

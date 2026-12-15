@@ -14,6 +14,7 @@ var status := Label.new()
 var stairs_button: Button
 var hall_button: Button
 var wall_button: Button
+var wall_tools := WallTools.new()
 var program := OptionButton.new()
 var history := []
 var focus := Vector2.ZERO
@@ -48,6 +49,11 @@ func _ready():
 	_button(row,"恢复自动梯",_auto)
 	_button(row,"清空通道",_clear)
 	_button(row,"清空隔墙",_clear_walls)
+	layout.add_child(wall_tools)
+	wall_tools.changed.connect(func():
+		drawing = false
+		if section:
+			_refresh())
 	layout.add_child(note)
 	canvas.custom_minimum_size = Vector2(650,345)
 	canvas.size_flags_vertical = Control.SIZE_EXPAND_FILL
@@ -64,6 +70,7 @@ func edit(footprint: PCGBuildingFootprint):
 	section = footprint.duplicate(true)
 	title = "室内布局   /   %s   ·   %d 层   ·   层高 %.2f m" % [section.id,section.floors,section.floor_height]
 	history.clear()
+	wall_tools.choose("draw")
 	drawing = false
 	_refresh()
 	popup_centered(Vector2i(840,560))
@@ -73,6 +80,10 @@ func _mode(value: String):
 	stairs_button.disabled = draw_mode=="stairs"
 	hall_button.disabled = draw_mode=="halls"
 	wall_button.disabled = draw_mode=="walls"
+	wall_tools.visible = wall_button.disabled
+	drawing = false
+	if section:
+		_refresh()
 
 func _change_use(index: int):
 	_remember()
@@ -112,9 +123,11 @@ func _refresh():
 	solution = Routes.solve(section)
 	var auto := "自动" if spec.stairs.is_empty() else "手绘"
 	note.text = "左键拖线，右键撤回   /   %s梯宽 %.2f m   /   通道宽 %.2f m   /   标准层 · 保留单层覆盖" % [auto,Routes.STAIR[spec.use],Routes.AISLE[spec.use]]
-	status.text = "橙色为上行梯，青色为通道，浅色为隔墙。分段绘制隔墙可预留门口。"
+	status.text = "橙色为上行梯，青色为通道，浅色为隔墙。选隔墙可画墙和设置门洞。"
 	if section.floors==1:
 		status.text = "单层建筑只预留梯线，增加楼层后生成梯段。"
+	if draw_mode=="walls":
+		status.text = wall_tools.HINTS[wall_tools.action]
 	if solution.error!="" or solution.warning!="":
 		status.text = solution.error+solution.warning
 	status.add_theme_color_override("font_color",Color("ffb27b" if solution.error+solution.warning!="" else "78e3cc"))
@@ -153,7 +166,9 @@ func _draw_map():
 	canvas.draw_polyline(pts,Color("aac1d2"),3,true)
 	canvas.draw_string(ThemeDB.fallback_font,Vector2(14,22),"%.0f m / 格" % pitch,HORIZONTAL_ALIGNMENT_LEFT,-1,14,Color("c4d3dd"))
 	paint_routes(canvas,solution,project,section.floor_height)
-	if drawing:
+	if drawing and draw_mode=="walls":
+		paint_wall_preview(canvas,section,start,end,project)
+	elif drawing:
 		var col := Color("ffc67b") if draw_mode=="stairs" else Color("72f2e2")
 		canvas.draw_line(project(start),project(end),col,3,true)
 		canvas.draw_string(ThemeDB.fallback_font,project(end)+Vector2(5,-6),"%.2f m" % start.distance_to(end),HORIZONTAL_ALIGNMENT_LEFT,-1,15,col)
@@ -170,27 +185,114 @@ func _drag(event):
 	if event.button_index!=MOUSE_BUTTON_LEFT:
 		return
 	var p: Vector2 = (event.position-canvas.size*.5)/zoom+focus
+	if draw_mode=="walls" and wall_tools.action!="draw":
+		if event.pressed:
+			var spec := section.interior_design.duplicate(true)
+			var error := Routes.set_door(spec,-1,solution.walls,p,wall_tools.action,clampf(9./zoom,.08,.55))
+			if error=="":
+				_apply(spec)
+			else:
+				status.text = error
+				status.add_theme_color_override("font_color",Color("ffb27b"))
+		return
 	if event.pressed:
 		start = p
 		end = p
 		drawing = true
 	elif drawing:
 		drawing = false
-		_remember()
-		var coords := Routes.encode(section,start,p)
-		Routes.edit(section.interior_design,-1,draw_mode,coords)
-		_refresh()
-		if solution.error!="":
-			var message: String = solution.error
-			_undo()
-			status.text = message
-			status.add_theme_color_override("font_color",Color("ffb27b"))
+		var spec := section.interior_design.duplicate(true)
+		Routes.edit(spec,-1,draw_mode,Routes.encode(section,start,p))
+		_apply(spec)
+
+func _apply(spec: Dictionary):
+	_remember()
+	section.interior_design = spec
+	_refresh()
+	if solution.error!="":
+		var message: String = solution.error
+		_undo()
+		status.text = message
+		status.add_theme_color_override("font_color",Color("ffb27b"))
+
+class WallTools extends HBoxContainer:
+	signal changed
+	var action := "draw"
+	var buttons := {}
+	const LABELS = {"draw":"画墙","solid":"实墙","open":"空门洞","leaf":"带门扇"}
+	const HINTS = {"draw":"拖线画墙，端点距内壁 0.32 m 内吸附",
+		"solid":"点击已有门洞，补回实墙",
+		"open":"点击墙面开 1 m 门洞，点门扇可拆除",
+		"leaf":"点击墙面或空门洞，放置关闭的门扇"}
+
+	func _init():
+		var group := ButtonGroup.new()
+		for key in LABELS:
+			var button := Button.new()
+			button.text = LABELS[key]
+			button.tooltip_text = HINTS[key]
+			button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			button.toggle_mode = true
+			button.button_group = group
+			button.add_theme_color_override("font_pressed_color",Color("7ce7d5"))
+			button.focus_mode = Control.FOCUS_NONE
+			button.pressed.connect(choose.bind(key))
+			buttons[key] = button
+			add_child(button)
+		buttons.draw.button_pressed = true
+		hide()
+
+	func choose(key: String):
+		action = key
+		for value in buttons:
+			buttons[value].set_pressed_no_signal(value==key)
+		changed.emit()
+
+static func paint_wall_preview(view: Control,f,a: Vector2,b: Vector2,project_point: Callable):
+	var path := Routes.wall_path(f,a,b)
+	if path.is_empty():
+		view.draw_line(project_point.call(a),project_point.call(b),Color("ec9768"),2,true)
+		return
+	var start_point: Vector2 = project_point.call(path.a)
+	var end_point: Vector2 = project_point.call(path.b)
+	view.draw_line(start_point,end_point,Color.WHITE,3,true)
+	for p in [start_point if path.left else null,end_point if path.right else null]:
+		if p!=null:
+			view.draw_circle(p,5,Color("74f9d9"))
+			view.draw_circle(p,2,Color("203744"))
+	view.draw_string(view.get_theme_default_font(),(start_point+end_point)*.5+Vector2(3,-6),
+		"%.2f m" % path.a.distance_to(path.b),HORIZONTAL_ALIGNMENT_LEFT,-1,13,Color.WHITE)
+
+static func _paint_wall(view: Control,wall: Dictionary,project_point: Callable):
+	for solid in wall.solid:
+		var path := PackedVector2Array()
+		for corner in solid:
+			path.append(project_point.call(corner))
+		view.draw_colored_polygon(path,Color("e2e9e4"))
+		path.append(path[0])
+		view.draw_polyline(path,Color("e2e9e4"),.8,true)
+	for door in wall.doors:
+		var a: Vector2 = project_point.call(door.a)
+		var b: Vector2 = project_point.call(door.b)
+		var normal := (b-a).normalized().orthogonal()
+		var color := Color("f2a759") if door.kind=="leaf" else Color("7ce7d5")
+		for p in [a,b]:
+			view.draw_line(p-normal*4,p+normal*4,color,2,true)
+		if door.kind=="leaf":
+			view.draw_line(a,b,color,3,true)
+			view.draw_circle(a.lerp(b,.8)+normal*2,2,Color.WHITE)
+		else:
+			view.draw_dashed_line(a,b,color,1.,3.)
+
 
 static func paint_routes(view: Control,plan: Dictionary,project_point: Callable,height: float):
 	for field in ["halls","walls","stair","incoming"]:
 		var routes: Array = plan[field] if plan[field] is Array else [plan[field]]
 		for route in routes:
 			if route.is_empty():
+				continue
+			if field=="walls":
+				_paint_wall(view,route,project_point)
 				continue
 			var p := PackedVector2Array()
 			for q in route.zone:
@@ -201,9 +303,6 @@ static func paint_routes(view: Control,plan: Dictionary,project_point: Callable,
 				"incoming":
 					p.append(p[0])
 					view.draw_polyline(p,Color("cd9dff"),2,true)
-				"walls":
-					view.draw_colored_polygon(p,Color("dfeaea"))
-					view.draw_line(a,b,Color("dfeaea"),2,true)
 				"halls":
 					view.draw_colored_polygon(p,Color("35c7b390"))
 					view.draw_line(a,b,Color("82ffe1"),2,true)
