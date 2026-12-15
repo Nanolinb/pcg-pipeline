@@ -10,7 +10,7 @@ const PATH = "user://district.json"
 const OFFER = "user://district_proposal.json"
 const BATCH = "user://district_demand.json"
 const SHAPES = {
-	"interior":["id","spec"], "grow":["seed"], "style":["style"], "reroll":["id"], "sample":["id","sample"],
+	"interior":["id","spec"], "grow":["seed"], "reroll":["id"], "sample":["id","sample"],
 	"edit":["id","field","value"], "lock":["id","locked"],
 	"road":["kind","width","length","bend"], "layer":["field","value"], "trace":["islands"],
 	"range":["sample","field","low","high"]
@@ -232,13 +232,6 @@ func _step(doc: Dictionary, c: Variant, agent: bool) -> String:
 			if not _int_in(c.seed,0,999999):
 				return "种子应为 0–999999 的整数"
 			_grow(doc, int(c.seed))
-		"style":
-			if not styles.has(c.style):
-				return "未知风格"
-			doc.style = c.style
-			for item in doc.lots.values():
-				if not item.locked:
-					item.style = c.style
 		"interior":
 			b.interior = c.spec.duplicate(true) if c.spec is Dictionary else null
 		"lock":

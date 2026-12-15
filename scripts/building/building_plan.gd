@@ -2,6 +2,10 @@
 class_name PCGBuildingPlan
 extends Resource
 
+# The source layout stays separate from the hand-edited footprints.
+@export var site: Dictionary = {}
+@export var briefs: Dictionary = {}
+@export var bindings: Dictionary = {}
 @export var master_seed: String = "fantasy-city-v1"
 @export var terrain_slope := Vector2.ZERO
 @export var footprints: Array[PCGBuildingFootprint] = []
@@ -164,3 +168,6 @@ static func demo() -> PCGBuildingPlan:
 	annex.wall_material_id = &"building/wall/plaster"
 	plan.footprints.assign([main_house, tower, annex])
 	return plan
+
+func seed_for(f: PCGBuildingFootprint) -> String:
+	return str(f.seed) if site.get("lots",{}).has(String(f.id)) else master_seed

@@ -26,6 +26,7 @@
 - `skybridge_basic.md` — 标准廊桥
 
 ### 核心系统
+- [plan_assets.md](plan_assets.md) — 原生方案、资产需求与固定版本回填
 - [district_workbench.md](district_workbench.md) — 街区工坊、道路与图纸、室内路线、资产需求及 AI 提案
 - `building_workbench.md` — 建筑平面工作台
 - `building_generator.md` — 建筑生成器

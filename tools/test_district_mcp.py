@@ -7,6 +7,7 @@ import asyncio
 import json
 import os
 from pathlib import Path
+import subprocess
 import sys
 import tempfile
 
@@ -21,7 +22,30 @@ async def main():
                                        args=[str(Path(__file__).with_name("district_mcp.py"))])
         async with stdio_client(config) as streams, ClientSession(*streams) as session:
             await session.initialize()
-            assert len((await session.list_tools()).tools) == 3
+            assert len((await session.list_tools()).tools) == 5
+
+            async def native(name, **kwargs):
+                reply = await session.call_tool("building_" + name, kwargs)
+                assert not reply.isError, reply.content
+                return reply.structuredContent or json.loads(reply.content[0].text)
+
+            assert (await native("inspect"))["error"]
+            godot = env.get("GODOT_BIN", "/Applications/Godot.app/Contents/MacOS/Godot")
+            subprocess.run([godot, "--headless", "--path", str(Path(__file__).resolve().parents[1]),
+                            "-s", "scripts/tests/run_plan_integration.gd", "--", "--fixture"],
+                           env=dict(env, PCG_TEST_HOME=tmp), check=True)
+            scene = await native("inspect")
+            assert scene["error"] == "" and scene["forecast"]
+            sample = scene["plan"]["footprints"][0]["id"]
+            options = dict(base=scene["base"], sample=sample, kind="arc", length=96,
+                           width=10, bend=36, spacing=3, setback=4)
+            preview = await native("layout", **options)
+            assert preview["error"] == "" and len(preview["plan"]["footprints"]) > 8
+            assert (await native("layout", **dict(options, width=0), propose=True))["error"]
+            assert not list(Path(tmp).rglob("building-layout-proposal.json"))
+            assert (await native("layout", **options, propose=True))["awaiting_human"]
+            assert (await native("inspect"))["base"] == scene["base"]
+            assert len(list(Path(tmp).rglob("building-layout-proposal.json"))) == 1
 
             async def run(name, **kwargs):
                 reply = await session.call_tool("district_" + name, kwargs)
@@ -30,7 +54,8 @@ async def main():
 
             current = await run("inspect")
             assert current["error"] == "" and not current["saved"]
-            args = dict(base=current["base"], commands=[dict(op="style", style="boho")])
+            assert (await run("preview", base=current["base"], commands=[dict(op="style", style="boho")]))["error"]
+            args = dict(base=current["base"], commands=[dict(op="grow", seed=444)])
             preview = await run("preview", **args)
             assert len(preview["changes"]) == 8 and not preview["awaiting_human"]
             assert not list(Path(tmp).rglob("district_proposal.json"))

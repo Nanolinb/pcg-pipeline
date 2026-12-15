@@ -29,6 +29,7 @@ enum InteractionMode { FOOTPRINT, CONNECTOR, BRIDGE_NODE, BRIDGE_ADD, BRIDGE_REM
 const NODE_PICK_RADIUS := 12.0
 const EDGE_PICK_RADIUS := 12.0
 
+const Site = preload("res://scripts/district/site.gd")
 var plan: PCGBuildingPlan
 var selected_id: StringName = &""
 var selected_ids: Array[StringName] = []
@@ -88,7 +89,7 @@ func screen_to_world(point: Vector2) -> Vector2:
 
 func zoom_at(position: Vector2, factor: float) -> void:
 	var anchor := screen_to_world(position)
-	_zoom = clampf(_zoom * factor, 0.25, 8.0)
+	_zoom = clampf(_zoom * factor, 0.01, 8.0)
 	_pan_offset = position - size * 0.5 - anchor * _pixels_per_meter()
 	queue_redraw()
 	zoom_changed.emit(_zoom)
@@ -96,7 +97,7 @@ func zoom_at(position: Vector2, factor: float) -> void:
 func fit_to_content() -> void:
 	if plan == null:
 		return
-	var points := PackedVector2Array()
+	var points := _street()
 	for footprint in plan.footprints:
 		if footprint != null:
 			points.append_array(footprint.normalized_polygon())
@@ -122,7 +123,7 @@ func fit_to_content() -> void:
 		var base := maxf(1.0, minf(size.x, size.y) / 14.0)
 		var fit := minf(maxf(size.x - 36.0, 32.0) / maxf(bounds.size.x, 1.0),
 			maxf(size.y - 36.0, 32.0) / maxf(bounds.size.y, 1.0))
-		_zoom = clampf(fit / base, 0.25, 8.0)
+		_zoom = clampf(fit / base, 0.01, 8.0)
 		_pan_offset = -bounds.get_center() * _pixels_per_meter()
 	queue_redraw()
 	zoom_changed.emit(_zoom)
@@ -488,16 +489,33 @@ func _pick_bridge_node(position: Vector2) -> Dictionary:
 				return {"bridge": bridge.id, "index": index, "handle": &""}
 	return {}
 
+func _street() -> PackedVector2Array:
+	var path := PackedVector2Array()
+	if not plan.site.is_empty() and plan.site.road.kind!="plan" and plan.terrain_slope.is_zero_approx():
+		for i in Site.STEPS+1:
+			path.append(Site.station(plan.site.road,float(i)/Site.STEPS))
+	return path
+
 func _draw() -> void:
 	draw_rect(Rect2(Vector2.ZERO, size), Color("14242b"))
 	if plan == null:
 		return
 	var unit := _pixels_per_meter()
 	var origin := size * 0.5 + _pan_offset
-	for grid in range(-20, 21):
-		var color := Color("2b4149") if grid % 5 != 0 else Color("39535d")
-		draw_line(origin + Vector2(grid * unit, -size.y), origin + Vector2(grid * unit, size.y), color, 1.0)
-		draw_line(origin + Vector2(-size.x, grid * unit), origin + Vector2(size.x, grid * unit), color, 1.0)
+	var stride := unit*(10 if unit<4 else 1)
+	for axis in [Vector2.RIGHT,Vector2.DOWN]:
+		var start := -floori(origin.dot(axis)/stride)
+		var extent := ceili(size.dot(axis)/stride)
+		for grid in range(start,start+extent+1):
+			var color := Color("2b4149") if grid % 5 != 0 else Color("39535d")
+			var p: Vector2 = axis*(origin.dot(axis)+grid*stride)
+			draw_line(p,p+axis.orthogonal().abs()*size,color,1.0)
+	var road := _street()
+	if not road.is_empty():
+		for i in road.size():
+			road[i] = world_to_screen(road[i])
+		draw_polyline(road,Color("465967"),plan.site.road.width*unit)
+		draw_polyline(road,Color("efbd7a"),1.5)
 	for footprint in plan.footprints:
 		if footprint == null:
 			continue
@@ -559,7 +577,10 @@ func _draw_connectors() -> void:
 			screen + Vector2(0, radius), screen + Vector2(-radius, 0)])
 		draw_colored_polygon(marker, Color("ffd166") if is_selected else Color("6fd3c7"))
 		draw_polyline(marker + PackedVector2Array([marker[0]]), Color("123c38"), 1.0)
-		draw_string(font, screen + Vector2(9, -6), "F%d·%s" % [connector.floor, connector.id],
+		if interaction_mode==InteractionMode.FOOTPRINT:
+			continue
+		var label := "F%d" % connector.floor if size.x<460 else "F%d·%s" % [connector.floor,connector.id]
+		draw_string(font, screen + Vector2(9, -6), label,
 			HORIZONTAL_ALIGNMENT_LEFT, -1.0, 11, Color("ffe3a3") if is_selected else Color("9fe8df"))
 
 func _draw_skybridges() -> void:
@@ -576,6 +597,8 @@ func _draw_skybridges() -> void:
 				line.append(world_to_screen(Vector2(point.x, point.z)))
 			draw_polyline(line, color.darkened(0.25), 4.5 if selected else 3.0, true)
 			draw_polyline(line, color, 1.5 if selected else 1.0, true)
+		if interaction_mode==InteractionMode.FOOTPRINT:
+			continue
 		var positions := bridge.node_positions()
 		for index in positions.size():
 			var screen := world_to_screen(Vector2(positions[index].x, positions[index].z))

@@ -9,6 +9,7 @@ const TEAL = "74e1cc"
 const GOLD = "ffbc81"
 const CARD = "202b37"
 const BAR = "151e28"
+signal submitted(proposal: PCGBuildingPlan)
 var d := Design.new()
 var build := Build.new()
 var stage := Stage.new()
@@ -97,7 +98,7 @@ func _clear(p: Node):
 
 func _ready():
 	get_window().min_size = Vector2i(1000,660)
-	get_window().title = "街区工坊    /    PCG Pipeline"
+	get_window().title = "道路与布置草案    /    PCG Pipeline"
 	var layout := VBoxContainer.new()
 	add_child(layout)
 	layout.set_anchors_and_offsets_preset(PRESET_FULL_RECT)
@@ -188,14 +189,14 @@ func _ui():
 	_clear(toolbar)
 	_clear(tabs)
 	_clear(sidebar)
-	_text(toolbar,"  ◈   街区工坊  ",20,TEAL)
+	_text(toolbar,"  ◈   道路与布置草案  ",20,TEAL)
 	_text(toolbar,"PCG   /   01    " + ("已保存" if saved==d.digest(d.state) else "草稿"),13,MUTED,true)
 	_btn(toolbar,"撤销",history.bind(false)).disabled = not d.history.undo_redo.has_undo()
 	_btn(toolbar,"重做",history.bind(true)).disabled = not d.history.undo_redo.has_redo()
 	_btn(toolbar,"读取",reopen)
-	_btn(toolbar,"保存街区",save,true)
+	_btn(toolbar,"保存草案",save,true)
 	_btn(toolbar,"审阅 AI 提案",review)
-	_btn(toolbar,"建筑精修 ↗",detail)
+	_btn(toolbar,"载入建筑工作台",detail)
 	for i in 4:
 		_btn(tabs,["街区编辑","道路图纸","样本边界","资产预测"][i],switch_tab.bind(i),tab==i,true)
 	match tab:
@@ -217,16 +218,13 @@ func _spin(p: Node, lo: int, hi: int, value: int) -> SpinBox:
 	return s
 
 func _editor():
-	_text(sidebar,"街区生长",18)
-	var row := _row(sidebar,5)
-	for key in d.styles:
-		_btn(row,d.styles[key].title,act.bind({"op":"style","style":key}),key==d.state.style,true)
-	row = _row(sidebar)
+	_text(sidebar,"沿街布置草案",18)
+	var row := _row(sidebar)
 	_text(row,"种子",14,MUTED)
 	seed_input = _spin(row,0,999999,d.state.seed)
 	_btn(row,"生长",grow.bind(false))
 	_btn(row,"换一组",grow.bind(true),true)
-	_hint(sidebar,"生长会重排未锁地块。换风格保留平面与开口。")
+	_hint(sidebar,"八地块用于预排。载入工作台后可增删、切分、融合，按实际构件指定美术要求。")
 	_add(sidebar,HSeparator.new())
 	row = _row(sidebar)
 	_text(row,"地块选择",17,FG,true)
@@ -308,7 +306,7 @@ func _assets():
 	_btn(row,"导出需求与 L0 草案",export_batch,true,true)
 	_btn(row,"刷新库存",rescan)
 	_btn(row,"打开保存目录",func(): OS.shell_open(OS.get_user_data_dir()),false,true)
-	_btn(sidebar,"将缺项建为 L0 任务",_ask_tasks,false,true).disabled = batch.drafts.is_empty()
+	_hint(sidebar,"这里仅作预估。请在建筑工作台按实际槽位建任务并回填。")
 	for req in batch.requirements:
 		card = VBoxContainer.new()
 		_add(_panel(sidebar,CARD,9,7),card,true)
@@ -407,7 +405,7 @@ func _create_tasks():
 
 func review():
 	if not FileAccess.file_exists(proposal_path):
-		_note("暂无待审方案。请先保存街区，再通过 MCP 提案。",true)
+		_note("暂无待审方案。请先保存草案，再通过 MCP 提案。",true)
 		return
 	var p: Variant = JSON.parse_string(FileAccess.get_file_as_string(proposal_path))
 	var result := d.proposal(p)
@@ -443,17 +441,17 @@ func _apply_offer():
 		_refresh("已应用 AI 提案，可撤销")
 
 func detail():
-	var window := Window.new()
-	window.title = "建筑精修 · 独立副本（不回写街区）"
-	window.size = Vector2i(1280,800)
-	window.close_requested.connect(window.queue_free)
-	add_child(window)
-	var editor = load("res://scenes/building_workbench.tscn").instantiate()
-	editor.plan = d.plan()
-	editor.initial_selection = selected
-	window.own_world_3d = true
-	window.add_child(editor)
-	window.popup_centered()
+	var next := d.plan()
+	next.site = d.state.duplicate(true)
+	if submitted.has_connections():
+		submitted.emit(next)
+	else:
+		var editor = load("res://scenes/building_workbench.tscn").instantiate()
+		editor.plan = next
+		get_tree().root.add_child(editor)
+		get_tree().current_scene = editor
+		editor._frame_plan()
+		queue_free()
 
 func _unhandled_key_input(event):
 	if not event.pressed or event.echo:

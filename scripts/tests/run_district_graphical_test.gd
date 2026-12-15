@@ -43,7 +43,7 @@ func press(title: String):
 
 func run():
 	DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(tmp))
-	ui = load("res://scenes/district_workbench.tscn").instantiate()
+	ui = load("res://scenes/district_draft.tscn").instantiate()
 	ui.project_path = tmp+"/district.json"
 	ui.batch_path = tmp+"/batch.json"
 	ui.proposal_path = tmp+"/offer.json"
@@ -61,22 +61,22 @@ func run():
 	await press("撤销")
 	check(ui.d.state.seed==317 and not ui.d.state.lots.B2.locked,"undo inputs")
 	await press("A2")
-	await press("保存街区")
+	await press("保存草案")
 	check(FileAccess.file_exists(ui.project_path),"save")
 	await press("局部再生")
 	check(ui.build.rebuilt==["A2"],"reroll")
 	await press("读取")
 	check(ui.d.state.lots.A2.seed==317,"open")
-	var draft := {"base":ui.saved,"commands":[{"op":"style","style":"boho"}]}
+	var draft := {"base":ui.saved,"commands":[{"op":"layer","field":"trees","value":true}]}
 	PCGAtomicStore.new().save(ui.proposal_path,JSON.stringify(draft))
 	await press("审阅 AI 提案")
-	check(ui.confirm.visible and ui.d.state.style=="waste","review before applying")
+	check(ui.confirm.visible and not ui.d.state.layers.trees,"review before applying")
 	ui.confirm.confirmed.emit()
 	ui.confirm.hide()
 	await settle()
-	check(ui.d.state.style=="boho","apply offer")
+	check(ui.d.state.layers.trees,"apply offer")
 	await press("聚焦  G")
-	await snap("boho")
+	await settle()
 	await press("墙面 UV")
 	check(ui.build.entries.A2.root.get_node("OuterWalls").material_override==stage.checker,"UV")
 	await snap("wall_uv")
@@ -124,11 +124,10 @@ func run():
 		await settle()
 	check(stage.infra.deck_root.get_child_count()>0 and stage.infra.furniture.get_child_count()>0,"independent layers")
 	await snap("arc")
-	await press("建筑精修 ↗")
-	var last = ui.get_child(-1)
-	check(last is Window and last.get_child(0).plan.footprints.size()==8,"handoff")
-	last.queue_free()
-	await settle()
+	var received := []
+	ui.submitted.connect(func(plan): received.append(plan))
+	await press("载入建筑工作台")
+	check(received.size()==1 and received[0].footprints.size()==8 and received[0].site.layers.bridge,"handoff")
 	var sheet := Image.create(640,400,false,Image.FORMAT_RGB8)
 	sheet.fill(Color.WHITE)
 	sheet.fill_rect(Rect2i(70,50,100,90),Color.BLACK)

@@ -69,17 +69,7 @@ func _demand():
 		check(clean.forecast(build.entries,d).drafts.size()==1,"mismatched size")
 	var first := d.digest(d.state)
 	var stable: Node3D = build.entries.A1.root
-	check(d.execute([{"op":"style","style":"boho"}])=="" and build.sync(d,holder)=="","swap")
-	check(build.rebuilt.is_empty() and stable==build.entries.A1.root,"reuse geometry")
-	check(clean.forecast(build.entries,d).drafts.size()==24,"style not reused")
-	check(build.batch.network==batch.network,"routes unchanged")
-	var other := {}
-	for group in build.batch.requirements:
-		for key in group.slots:
-			other[key] = true
-	check(other==ids,"slot set unchanged")
-	d.history.undo()
-	check(d.digest(d.state)==first and build.sync(d,holder)=="","undo style")
+	check(d.execute([{"op":"style","style":"boho"}],true)!="" and d.digest(d.state)==first,"no style shortcut")
 	check(d.execute([{"op":"edit","id":"A2","field":"floors","value":5}])=="","height")
 	check(build.sync(d,holder)=="" and build.rebuilt==["A2"] and build.entries.A1.root==stable,"local rebuild")
 	var keep: Node3D = build.entries.A2.root
@@ -93,7 +83,7 @@ func _demand():
 func _commands():
 	var initial := d.state.duplicate(true)
 	var seed_cmd := {"op":"grow","seed":789}
-	var proposal := {"base":d.digest(initial),"commands":[seed_cmd,{"op":"style","style":"boho"}]}
+	var proposal := {"base":d.digest(initial),"commands":[seed_cmd,{"op":"layer","field":"trees","value":true}]}
 	var p := d.proposal(proposal)
 	check(p.error=="" and d.state==initial and not d.history.undo_redo.has_undo(),"preview pure")
 	check(d.proposal(proposal,true).error=="" and d.state==p.next,"proposal commit")
@@ -106,7 +96,7 @@ func _commands():
 	var lock := {"op":"lock","id":"A2","locked":true}
 	check(d.execute([lock])=="","lock")
 	var locked: Dictionary = d.state.lots.A2.duplicate(true)
-	check(d.execute([seed_cmd,{"op":"style","style":"boho"}],true)=="" and d.state.lots.A2==locked,"lock protects style and grow")
+	check(d.execute([seed_cmd,{"op":"layer","field":"trees","value":true}],true)=="" and d.state.lots.A2==locked,"lock protects growth")
 	var old := d.state.duplicate(true)
 	var total := d.history.committed_count()
 	var range_command := {"op":"range","sample":"block","field":"floors","low":2,"high":3}

@@ -37,15 +37,34 @@ def call(action: str, **data) -> dict[str, Any]:
 
 
 @server.tool()
+def building_inspect() -> dict[str, Any]:
+    """Read the native editor's last saved plan, revision, allowed layout limits and live L0/L1 inventory."""
+    return call("building_inspect")
+
+
+@server.tool()
+def building_layout(base: str, sample: str, kind: str, length: int, width: int,
+                    bend: int, spacing: int, setback: int, propose: bool = False) -> dict[str, Any]:
+    """Preview replacement by copies of an authored building along line/arc/ring.
+    Use revision, sample ID and integer layout limits from building_inspect. Angles in degrees,
+    lengths in meters. Replaces bridges and bindings ONLY if the user later confirms in the editor.
+    Set propose to write the pending offer. Cannot modify the plan, post tasks or publish assets.
+    """
+    offer = dict(base=base, sample=sample, kind=kind, length=length, width=width,
+                 bend=bend, spacing=spacing, setback=setback)
+    return call("building_propose" if propose else "building_preview", offer=offer)
+
+
+@server.tool()
 def district_inspect() -> dict[str, Any]:
-    """Read the saved district (or demo), revision base, limits, paths and demand. Unsaved UI edits are private."""
+    """Read the optional eight-parcel draft (or demo), revision base, limits, paths and demand. Unsaved UI edits are private."""
     return call("inspect")
 
 
 @server.tool()
 def district_preview(base: str, commands: list[dict]) -> dict[str, Any]:
     """Validate and simulate 1–32 commands. Use base from inspect. Each has op and exactly these keys:
-    grow(seed 0..999999), style(style waste or boho), reroll(id), sample(id,sample),
+    grow(seed 0..999999), reroll(id), sample(id,sample),
     edit(id,field,value). Fields: active bool, floors/bays within limits, offset -1..1,
     setback 0..3. road(kind line/arc/ring, length 68..116 or 100..180 for ring,
     width 6..14, bend 10..70 degrees), layer(field,value) with booleans for bridge, lights,

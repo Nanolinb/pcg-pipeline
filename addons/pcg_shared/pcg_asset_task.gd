@@ -92,6 +92,8 @@ func validation_errors(for_assignment: bool = false) -> Array[String]:
 		if seen_candidates.has(String(ref)):
 			problems.append("candidate_refs has duplicate entry \"%s\"" % String(ref))
 		seen_candidates[String(ref)] = true
+	if origin_convention.begins_with("facade_min_mm") and facade_origin_min()==null:
+		problems.append("invalid facade origin")
 	if origin_convention.is_empty():
 		problems.append("origin_convention is empty")
 	if outward_axis.length_squared() < 0.000001:
@@ -292,3 +294,18 @@ static func _parse_vec3(raw: Variant) -> Variant:
 
 static func _vec_any(v: Vector3, limit: float) -> bool:
 	return v.x <= limit or v.y <= limit or v.z <= limit
+
+# Explicit facade contract. Minimum local mesh coordinates relative to the
+# attachment point, in integer millimetres. Legacy root_center remains unchanged.
+func set_facade_origin(minimum_mm: Array) -> void:
+	origin_convention = "facade_min_mm/%d/%d/%d" % [minimum_mm[0],minimum_mm[1],minimum_mm[2]]
+	root_embed = maxf(0,-minimum_mm[2]/1000.0)
+
+func facade_origin_min() -> Variant:
+	var parts := origin_convention.split("/")
+	if parts.size()!=4 or parts[0]!="facade_min_mm":
+		return null
+	for i in [1,2,3]:
+		if not parts[i].is_valid_int() or absf(parts[i].to_float())>1000000:
+			return null
+	return Vector3(parts[1].to_int(),parts[2].to_int(),parts[3].to_int())/1000.0

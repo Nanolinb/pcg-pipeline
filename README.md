@@ -2,13 +2,13 @@
 
 基于 Godot 的关卡设计骨架编辑与 PCG 工具集。让人和 AI 从关卡设计文档、平面草图或人工绘制出发，生成可编辑、可验证的建筑与空间白盒，再依据玩法约束、兼容规格和风格包检索标准资产，完成自动绑定、人工精修和局部重建。
 
-## 街区工坊 · 独立开发分支
+## 建筑平面工作台 · 开发分支
 
-macOS 双击 **街区工坊.command**，或运行 `./tools/launch_workbench.sh district`。推荐 Godot 4.6.2。首次启动先导入工程。原建筑工作台、表面组件和管道工具保持独立。
+macOS 双击 **街区工坊.command** 或运行 `./tools/launch_workbench.sh building`。使用 Godot 4.6.2。左上顶视图直接编辑，Shift 多选相接建筑后融合。上方可打开表面组件、独立 PipeWeaver 和资产需求。图纸与道路草案位于「实验」。
 
-[使用指南](docs/component_docs/district_workbench.md) · [开发计划](docs/district_plan.md) · [验收记录](docs/district_acceptance.md)
+[操作指南](docs/component_docs/district_workbench.md) · [递进计划](docs/district_plan.md) · [实机验收](docs/district_acceptance.md) · [资产适配](docs/component_docs/plan_assets.md)
 
-![写实废土街区程序预览](reports/district/waste.jpg)
+![左侧顶视图与三维联动](reports/plan-workbench/pcg-workbench.jpg)
 
 ## 项目目标
 

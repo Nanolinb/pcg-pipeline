@@ -20,7 +20,7 @@ func build_plan(plan: PCGBuildingPlan, catalog: PCGBuildingComponentCatalog) -> 
 	var component_count := 0
 	var triangle_count := 0
 	for footprint in plan.footprints:
-		var result := build_building(footprint, plan.master_seed, catalog, plan.footprints,
+		var result := build_building(footprint, plan.seed_for(footprint), catalog, plan.footprints,
 			plan.facade_exclusions_for(footprint.id), plan, plan.connectors_for_building(footprint.id))
 		if not result["errors"].is_empty():
 			root.free()
@@ -318,6 +318,7 @@ func _build_single(footprint: PCGBuildingFootprint, master_seed: String,
 	if not layout["errors"].is_empty():
 		root.free()
 		return {"root": null, "errors": layout["errors"]}
+	root.set_meta("derived_panels", layout["panels"])
 	root.set_meta("wall_panel_count", layout["panels"].size())
 	root.set_meta("wall_panel_fused", footprint.wall_panels_fused)
 	root.set_meta("wall_panel_summary", PCGWallPanelLayout.kind_summary(layout["panels"]))

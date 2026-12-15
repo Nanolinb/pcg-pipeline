@@ -1,18 +1,19 @@
 extends RefCounted
 
-const PANEL_NAMES = {"solid":"实墙板","window":"窗洞墙板","door":"门洞墙板","corner":"墙角收口"}
+const PANEL_NAMES = {"solid":"实墙板","window":"窗洞墙板","door":"门洞墙板","corner":"墙角收口","passage":"廊桥通道墙板"}
 const Role = PCGBuildingComponentDefinition.Role
 var tasks: Array[PCGAssetTask] = []
 var assets: Array[PCGStandardAsset] = []
 var notices: Array[String] = []
 
-func scan() -> void:
+func scan(task_dir := "",asset_dir := "") -> void:
+	assets.clear()
 	var store := PCGAssetTaskStore.new()
 	var library := PCGStandardAssetStore.new()
-	tasks = store.list_tasks()
+	tasks = store.list_tasks(task_dir)
 	notices = store.last_report.duplicate()
-	if DirAccess.dir_exists_absolute(library.directory):
-		assets = library.list_assets()
+	if DirAccess.dir_exists_absolute(library.directory if asset_dir=="" else asset_dir):
+		assets = library.list_assets(asset_dir)
 		notices.append_array(library.last_report)
 
 static func _slot(id: String, family: String, title: String, size: Vector3, category := "other") -> Dictionary:
@@ -21,10 +22,15 @@ static func _slot(id: String, family: String, title: String, size: Vector3, cate
 
 # Collect only successful placements. Decorations and their host window can share
 # a bay, so each component family has its own namespace.
-static func collect(built: Dictionary, catalog: PCGBuildingComponentCatalog) -> Array:
+static func collect(built: Dictionary, catalog: PCGBuildingComponentCatalog, anchors := {}) -> Array:
 	var out := []
 	var root: Node3D = built.root
-	for panel in built.panels:
+	if root.has_node("Sections"):
+		for section in root.get_node("Sections").get_children():
+			out.append_array(collect({"root":section},catalog,anchors))
+		_collect_stairs(root,out)
+		return out
+	for panel in root.get_meta("derived_panels",[]):
 		var k := String(panel.panel_kind)
 		var w: float = panel.s1-panel.s0 if panel.has("s0") else PCGBuildingInteriorGenerator.WALL_THICKNESS
 		out.append(_slot(panel.slot_id,"panel_"+k,PANEL_NAMES[k],
@@ -46,11 +52,18 @@ static func collect(built: Dictionary, catalog: PCGBuildingComponentCatalog) -> 
 		var title := def.display_name + (" · 开启" if mesh.has_meta("window_open") else "")
 		out.append(_slot("%s:%s:%s" % [root.get_meta("footprint_id"),key,anchor],
 			key,title,def.size*mesh.scale.abs(),category))
+		if mesh.has_meta("slot_id") and def.role in [Role.AWNING,Role.WINDOW_DRYING_ROD]:
+			anchors[out.back().id] = mesh
+	_collect_stairs(root,out)
+	return out
+
+static func _collect_stairs(root: Node3D,out: Array) -> void:
+	if not root.has_node("InteriorStructure"):
+		return
 	for part in root.get_node("InteriorStructure").get_children():
 		if part.get_meta("structure_kind","")==&"stair_flight":
-			out.append(_slot("%s:stair:%d" % [root.get_meta("footprint_id"),part.get_meta("floor")],
+			out.append(_slot("%s:stair:%d" % [part.get_meta("section_id"),part.get_meta("floor")],
 				"stair_flight","标准直梯",part.get_meta("unit_size"),"stairs"))
-	return out
 
 func _task(row: Dictionary, style: Dictionary) -> PCGAssetTask:
 	var task := PCGAssetTask.new()
@@ -75,10 +88,8 @@ func _task(row: Dictionary, style: Dictionary) -> PCGAssetTask:
 	return task
 
 func _match(expected: PCGAssetTask) -> Dictionary:
-	for asset in assets:
-		if asset.task_id == expected.task_id and asset.category == expected.category \
-				and asset.dimensions.is_equal_approx(expected.target_size) and asset.validation_errors().is_empty():
-			return {"status":"candidate","ref":String(asset.stable_id.id)}
+	# Layout drafts lack the final attachment envelope. Leave L1 matching
+	# to the building workbench once the real placement is known.
 	for task in tasks:
 		if task.status != &"rejected" and task.task_id == expected.task_id \
 				and task.interface_requirements == expected.interface_requirements \

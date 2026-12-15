@@ -26,6 +26,17 @@ class FitIconButton extends Button:
 				draw_line(tip, tip - direction * 3.0 + side, color, 1.5, true)
 				draw_line(tip, tip - direction * 3.0 - side, color, 1.5, true)
 
+const Doc = preload("res://scripts/building/plan_document.gd")
+const Review = preload("res://scripts/building/asset_review.gd")
+var assets := preload("res://scripts/building/plan_assets.gd").new()
+var project_path := Doc.PATH
+var landscape := Node3D.new()
+var infrastructure
+var tool_scroll: ScrollContainer
+var bridge_heading: Label
+var surface_window: Window
+var pipe_pid := -1
+var attachment_button := Button.new()
 var initial_selection := ""
 var plan: PCGBuildingPlan
 var catalog := PCGBuildingComponentCatalog.new()
@@ -50,10 +61,10 @@ var _main_drag_start_screen := Vector2.ZERO
 var _main_drag_start_offset := Vector3.ZERO
 var _main_drag_ppm: float = 0.01
 var _connector_drag_before: Dictionary = {}
-var camera_target := Vector3(0.8, 3.8, 1.0)
-var camera_yaw: float = -0.7
+var camera_target := Vector3(0.8, 7.55, 1.0)
+var camera_yaw: float = -0.28
 var camera_pitch: float = 0.58
-var camera_distance: float = 21.0
+var camera_distance: float = 33.0
 var orbiting := false
 var camera_panning := false
 var _last_orbit_position := Vector2.ZERO
@@ -114,12 +125,15 @@ var _skybridge_digest: String = ""
 var _mode_buttons: Dictionary = {}
 
 func _ready() -> void:
+	get_window().title = "建筑平面工作台  ·  PCG Pipeline"
 	_build_environment()
 	_build_camera()
 	catalog.load_from("res://assets/building_components")
 	if plan == null:
 		plan = Plan.demo()
 		_setup_demo_skybridge()
+	assets.scan()
+	add_child(landscape)
 	session = BuildingPlanSession.new(plan, _on_session_apply)
 	undo_redo = session.history
 	building_root = Node3D.new()
@@ -196,7 +210,7 @@ func _build_camera() -> void:
 	camera = Camera3D.new()
 	camera.fov = 45.0
 	camera.near = 0.05
-	camera.far = 150.0
+	camera.far = 2000.0
 	camera.current = true
 	add_child(camera)
 
@@ -212,12 +226,41 @@ func _build_ui() -> void:
 	canvas.add_child(title_panel)
 	var title_box := VBoxContainer.new()
 	title_panel.add_child(title_box)
+	var toolbar := HBoxContainer.new()
+	toolbar.add_theme_constant_override("separation",8)
+	title_box.add_child(toolbar)
 	var title := Label.new()
-	title.text = "建筑平面工作台 · Floor Plan → Procedural Buildings"
-	title.add_theme_font_size_override("font_size", 22)
-	title_box.add_child(title)
+	title.text = "  建筑平面工作台"
+	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	title.add_theme_font_size_override("font_size", 21)
+	toolbar.add_child(title)
+	for item in [["放大顶视图",_open_detail_window],["表面组件",_open_surface],["管道组件",_open_pipes],["资产需求",_review_assets],["读取方案",_read_plan],["保存方案",_save_plan]]:
+		var button := Button.new()
+		button.text = item[0]
+		button.name = item[0]
+		button.focus_mode = Control.FOCUS_NONE
+		button.pressed.connect(item[1])
+		toolbar.add_child(button)
+		if item[0]=="放大顶视图":
+			button.add_theme_color_override("font_color",Color("8ee9d0"))
+	attachment_button.toggle_mode = true
+	attachment_button.button_pressed = true
+	attachment_button.focus_mode = Control.FOCUS_NONE
+	attachment_button.text = "自动附着  ✓"
+	attachment_button.tooltip_text = "对照建筑白盒与实际生成的门窗、檐口、立面及屋顶组件。仅切换可见性。"
+	attachment_button.toggled.connect(_show_attachments)
+	toolbar.add_child(attachment_button)
+	toolbar.move_child(attachment_button,2)
+	var draft := MenuButton.new()
+	draft.text = "实验 ▾"
+	var actions := [["平面图导入",_open_mask],["样本沿路布置",_open_sample],["道路草案",_open_layout],["审阅布置提案",_review_layout]]
+	for item in actions:
+		draft.get_popup().add_item(item[0])
+	draft.get_popup().id_pressed.connect(func(i): actions[i][1].call())
+	toolbar.add_child(draft)
 	status_label = Label.new()
-	status_label.text = "拖动左侧平面顶点，建筑、门窗和屋顶构件会同步重建。"
+	status_label.clip_text = true
+	status_label.text = "  在左侧顶视图拖动建筑或顶点，Shift 加选相接建筑后可融合。门窗、屋顶与廊桥随平面更新。"
 	status_label.add_theme_color_override("font_color", Color("bdd8df"))
 	title_box.add_child(status_label)
 
@@ -237,18 +280,31 @@ func _build_ui() -> void:
 	var left_layout := VBoxContainer.new()
 	left_layout.add_theme_constant_override("separation", 8)
 	left_margin.add_child(left_layout)
-	var left_scroll := ScrollContainer.new()
-	left_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	left_layout.add_child(left_scroll)
+	var editor_tabs := HBoxContainer.new()
+	editor_tabs.add_theme_constant_override("separation", 6)
+	left_layout.add_child(editor_tabs)
+	var tab_group := ButtonGroup.new()
+	footprint_tab_button = _editor_tab(editor_tabs, "主体平面", tab_group)
+	footprint_tab_button.pressed.connect(func(): _set_editor_mode(
+		PCGBuildingPlanEditor.InteractionMode.FOOTPRINT,
+		"建筑主体平面编辑模式：拖动整栋或顶点；Shift+单击多选。"))
+	skybridge_tab_button = _editor_tab(editor_tabs, "廊桥编辑", tab_group)
+	skybridge_tab_button.pressed.connect(func(): _set_editor_mode(
+		PCGBuildingPlanEditor.InteractionMode.BRIDGE_NODE,
+		"桥节点模式：顶视图拖动节点/手柄调水平弯曲；主视图拖贝塞尔手柄调垂直弯曲。"))
+	footprint_tab_button.set_pressed_no_signal(true)
+	plan_editor = _make_plan_editor()
+	left_layout.add_child(plan_editor)
+	_install_view_controls(plan_editor)
+	_add_hint(left_layout, "滚轮缩放 · 拖空白平移 · 吸附 0.25 m")
+	tool_scroll = ScrollContainer.new()
+	tool_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	tool_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	left_layout.add_child(tool_scroll)
 	var left := VBoxContainer.new()
 	left.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	left.add_theme_constant_override("separation", 9)
-	left_scroll.add_child(left)
-	_add_heading(left, "建筑主体编辑")
-	plan_editor = _make_plan_editor()
-	left.add_child(plan_editor)
-	_install_view_controls(plan_editor)
-	_add_hint(left, "滚轮缩放；拖动空白、右键或中键平移。\n坐标吸附到 0.25 m 网格。")
+	tool_scroll.add_child(left)
 	_button(left, "打开独立细节窗口", _open_detail_window)
 	_button(left, "新增面岛 / 建筑", _add_footprint)
 	_button(left, "循环切分选中面岛", _split_selected)
@@ -267,20 +323,8 @@ func _build_ui() -> void:
 	_button(left, "删除选中面岛", _delete_selected)
 	_add_hint(left, "Shift+单击可多选建筑；至少两栋轮廓相交/相接时才能融合。")
 	left.add_child(HSeparator.new())
-	var editor_tabs := HBoxContainer.new()
-	editor_tabs.add_theme_constant_override("separation", 6)
-	left.add_child(editor_tabs)
-	var tab_group := ButtonGroup.new()
-	footprint_tab_button = _editor_tab(editor_tabs, "主体平面", tab_group)
-	footprint_tab_button.pressed.connect(func(): _set_editor_mode(
-		PCGBuildingPlanEditor.InteractionMode.FOOTPRINT,
-		"建筑主体平面编辑模式：拖动整栋或顶点；Shift+单击多选。"))
-	skybridge_tab_button = _editor_tab(editor_tabs, "廊桥编辑", tab_group)
-	skybridge_tab_button.pressed.connect(func(): _set_editor_mode(
-		PCGBuildingPlanEditor.InteractionMode.BRIDGE_NODE,
-		"桥节点模式：顶视图拖动节点/手柄调水平弯曲；主视图拖贝塞尔手柄调垂直弯曲。"))
-	footprint_tab_button.set_pressed_no_signal(true)
 	_add_heading(left, "廊桥编辑")
+	bridge_heading = left.get_child(-1)
 	_mode_button(left, "模式：标注结合点", PCGBuildingPlanEditor.InteractionMode.CONNECTOR,
 		"结合点模式：点击建筑立面边缘放置廊桥结合点；点击已有结合点选中后，可用下方“结合点楼层”修改其楼层。")
 	_mode_button(left, "模式：桥节点编辑", PCGBuildingPlanEditor.InteractionMode.BRIDGE_NODE,
@@ -384,10 +428,10 @@ func _build_ui() -> void:
 	_button(right, "撤销 / 重做", func(): status_label.text = "快捷键：⌘/Ctrl+Z 撤销，Shift+⌘/Ctrl+Z 重做。")
 	_button(right, "重置视角 (F)", _reset_camera)
 	_add_heading(right, "工作台切换")
-	_add_hint(right, "当前：建筑平面 / 廊桥（Ctrl/⌘+2）\n切换会重新载入目标工作台。")
+	_add_hint(right, "表面组件和管道工具各用独立窗口，保留当前建筑编辑。")
 	if initial_selection == "":
-		_button(right, "表面组件（Ctrl/⌘+1）", func(): get_tree().change_scene_to_file("res://scenes/main.tscn"))
-		_button(right, "街区工坊", func(): get_tree().change_scene_to_file("res://scenes/district_workbench.tscn"))
+		_button(right, "表面组件（Ctrl/⌘+1）", _open_surface)
+		_button(right, "PipeWeaver 管道组件", _open_pipes)
 	else:
 		_button(right, "关闭独立副本", func(): get_window().queue_free())
 	_add_hint(right, "中键平移 · 右键环绕 · 滚轮缩放\n⌘/Ctrl+Z 撤销 · Delete 删除")
@@ -591,7 +635,7 @@ func _detail_mode_button(parent: Container, text: String, mode: int) -> Button:
 
 func _on_detail_zoom_changed(value: float) -> void:
 	if detail_zoom_label != null:
-		detail_zoom_label.text = "缩放 %d%% · 25%%～800%%" % roundi(value * 100.0)
+		detail_zoom_label.text = "缩放 %d%% · 1%%～800%%" % roundi(value * 100.0)
 
 func _spin_row(parent: VBoxContainer, text: String, minimum: float, maximum: float, step: float) -> SpinBox:
 	var row := HBoxContainer.new()
@@ -643,7 +687,9 @@ func _sync_plan() -> bool:
 		var signature := PCGCanonicalSerializer.hash_document(plan.facade_signature_for(footprint.id))
 		if not building_nodes.has(footprint.id):
 			_rebuild_building(footprint.id)
-		elif building_nodes[footprint.id].get_meta("semantic_digest", "") != signature:
+		elif building_nodes[footprint.id].get_meta("semantic_digest", "") != signature \
+				or building_nodes[footprint.id].get_meta("seed_source","")!=plan.seed_for(footprint) \
+				or building_nodes[footprint.id].get_meta("wall_color")!=footprint.wall_color:
 			_rebuild_building(footprint.id)
 	for id in building_nodes.keys():
 		if not valid.has(id):
@@ -652,6 +698,7 @@ func _sync_plan() -> bool:
 			node.queue_free()
 			building_nodes.erase(id)
 	_sync_skybridges()
+	_sync_site()
 	plan_editor.set_plan(plan)
 	if detail_plan_editor != null:
 		detail_plan_editor.set_plan(plan)
@@ -665,7 +712,7 @@ func _rebuild_building(id: StringName) -> bool:
 	var footprint := plan.get_footprint(id)
 	if footprint == null:
 		return false
-	var result := generator.build_building(footprint, plan.master_seed, catalog,
+	var result := generator.build_building(footprint, plan.seed_for(footprint), catalog,
 		plan.footprints, plan.facade_exclusions_for(id), plan, plan.connectors_for_building(id))
 	if not result["errors"].is_empty():
 		status_label.text = "保留上一份有效网格：%s" % "; ".join(result["errors"])
@@ -677,6 +724,12 @@ func _rebuild_building(id: StringName) -> bool:
 		old.queue_free()
 	building_root.add_child(building)
 	building_nodes[id] = building
+	if not attachment_button.button_pressed:
+		_set_attachment_visibility(building,false)
+	building.set_meta("seed_source",plan.seed_for(footprint))
+	building.set_meta("wall_color",footprint.wall_color)
+	if not plan.bindings.is_empty():
+		assets.display(plan,building,catalog)
 	_update_stats()
 	return true
 
@@ -749,6 +802,10 @@ func _set_editor_mode(mode: int, hint: String) -> void:
 			PCGBuildingPlanEditor.InteractionMode.BRIDGE_ADD, PCGBuildingPlanEditor.InteractionMode.BRIDGE_REMOVE])
 		_detail_mode_buttons[known].set_pressed_no_signal(highlighted)
 		_detail_mode_buttons[known].modulate = Color.WHITE if highlighted else Color(0.55, 0.55, 0.55)
+	if plan_editor.interaction_mode==PCGBuildingPlanEditor.InteractionMode.FOOTPRINT and mode!=PCGBuildingPlanEditor.InteractionMode.FOOTPRINT:
+		tool_scroll.scroll_vertical = int(bridge_heading.position.y)
+	elif mode==PCGBuildingPlanEditor.InteractionMode.FOOTPRINT:
+		tool_scroll.scroll_vertical = 0
 	plan_editor.set_interaction_mode(mode)
 	if detail_plan_editor != null:
 		detail_plan_editor.set_interaction_mode(mode)
@@ -1815,12 +1872,16 @@ func _register_plan_action(name: String, before: Dictionary, after: Dictionary, 
 func _on_session_apply(command: PCGEditCommand, use_after: bool) -> void:
 	match StringName(command.scope.get("op", &"")):
 		&"plan":
+			_update_terrain()
 			if plan.get_footprint(selected_id) == null:
 				selected_id = plan.footprints[0].id if not plan.footprints.is_empty() else &""
 			if plan.get_skybridge(selected_bridge_id) == null:
 				selected_bridge_id = &""
 				selected_node_index = -1
 			_sync_plan()
+			if command.before.get("bindings",{})!=command.after.get("bindings",{}):
+				for root in building_nodes.values():
+					assets.display(plan,root,catalog)
 			_select_footprint(selected_id)
 			_update_node_editor()
 		&"footprint":
@@ -1846,10 +1907,14 @@ func _role_name(role: int) -> String:
 	return ["立面窗", "入口", "屋顶边线", "墙角", "立面出挑", "屋顶设备", "屋顶晾衣", "窗外晾衣", "小阳台", "双门入口", "廊桥"][role]
 
 func _input(event: InputEvent) -> void:
+	if event is InputEventKey and event.pressed and not event.echo and event.is_command_or_control_pressed() and event.keycode==KEY_S:
+		_save_plan()
+		get_viewport().set_input_as_handled()
+		return
 	if event is InputEventKey and event.pressed and not event.echo \
 			and (event.ctrl_pressed or event.meta_pressed) and event.keycode in [KEY_1, KEY_2]:
 		if event.keycode == KEY_1 and initial_selection == "":
-			get_tree().change_scene_to_file("res://scenes/main.tscn")
+			_open_surface()
 		else:
 			status_label.text = "当前已是建筑平面 / 廊桥工作台；Ctrl/⌘+1 进入表面组件。"
 		get_viewport().set_input_as_handled()
@@ -1922,7 +1987,7 @@ func _unhandled_input(event: InputEvent) -> void:
 			camera_distance = maxf(7.0, camera_distance * 0.9)
 			_update_camera()
 		elif event.button_index == MOUSE_BUTTON_WHEEL_DOWN and event.pressed:
-			camera_distance = minf(42.0, camera_distance * 1.1)
+			camera_distance = minf(500.0, camera_distance * 1.1)
 			_update_camera()
 	elif event is InputEventMouseMotion and not _main_drag.is_empty():
 		_drag_main(event.position)
@@ -2018,10 +2083,13 @@ func _update_terrain() -> void:
 	ground.quaternion = Quaternion(Vector3.UP, normal)
 
 func _reset_camera() -> void:
-	camera_target = Vector3(0.8, 3.8, 1.0)
-	camera_yaw = -0.7
+	if _plan_bounds().size.length()>23:
+		_frame_plan()
+		return
+	camera_target = Vector3(0.8, 7.55, 1.0)
+	camera_yaw = -0.28
 	camera_pitch = 0.58
-	camera_distance = 21.0
+	camera_distance = 33.0
 	_update_camera()
 
 func _exit_tree() -> void:
@@ -2064,3 +2132,237 @@ func _submit_routes(id: StringName,spec: Dictionary):
 		return
 	_register_plan_action("编辑建筑用途与室内路线",before,_plan_snapshot())
 	status_label.text = "%s 室内布局已应用，可在内部结构侧视中查看。" % id
+
+func _review_assets():
+	_exit_interior_preview()
+	var window := Review.new()
+	window.editor = self
+	add_child(window)
+	window.popup_centered_clamped()
+
+func set_art(field: String,next: Dictionary):
+	if field not in ["bindings","briefs"] or plan.get(field)==next:
+		return
+	var after := session.snapshot()
+	after[field] = next
+	session.submit_plan_action("更新美术要求与绑定",session.snapshot(),after)
+
+func _save_plan():
+	var err := Doc.save(plan,catalog,project_path)
+	status_label.text = err if err!="" else "已保存  ·  "+ProjectSettings.globalize_path(project_path)
+
+func _read_plan():
+	var result := Doc.read(catalog,project_path)
+	if result.error!="":
+		status_label.text = result.error
+		return
+	assets.scan()
+	_replace_plan(result.plan,"读取方案")
+
+func _replace_plan(next: PCGBuildingPlan,label: String) -> bool:
+	var problem := Doc.validate(next,catalog)
+	if problem!="":
+		status_label.text = problem
+		return false
+	# Verify actual mesh construction off-tree before changing the shared session.
+	for f in next.footprints:
+		var result := generator.build_building(f,next.seed_for(f),catalog,next.footprints,
+			next.facade_exclusions_for(f.id),next,next.connectors_for_building(f.id))
+		if not result.errors.is_empty():
+			status_label.text = " / ".join(result.errors)
+			return false
+		result.root.free()
+	_exit_interior_preview()
+	var source := BuildingPlanSession.new(next,Callable())
+	session.submit_plan_action(label,session.snapshot(),source.snapshot())
+	source.history.dispose()
+	_frame_plan()
+	var active := 0
+	for root in building_nodes.values():
+		active += assets.display(plan,root,catalog)
+	status_label.text = "%s  ·  %d 栋  ·  %d 个显示绑定生效，%d 个待复核  ·  可撤销" % [label,plan.footprints.size(),active,plan.bindings.size()-active]
+	return true
+
+func _frame_plan():
+	var bounds := _plan_bounds()
+	var center := bounds.get_center()
+	camera_target = Vector3(center.x,3.8,center.y)
+	camera_distance = maxf(21,bounds.size.length()*1.5)
+	camera_pitch = .86
+	camera_yaw = -.32
+	plan_editor.fit_to_content()
+	_update_camera()
+
+func _open_layout():
+	var w := Window.new()
+	w.size = Vector2i(1220,800)
+	w.transient = true
+	w.exclusive = true
+	w.close_requested.connect(w.queue_free)
+	add_child(w)
+	var ui = load("res://scenes/district_draft.tscn").instantiate()
+	if plan.site.has("lots"):
+		ui.d.state = plan.site.duplicate(true)
+	w.add_child(ui)
+	ui.submitted.connect(func(next):
+		var review := ConfirmationDialog.new()
+		review.title = "以布置草案重建方案"
+		review.dialog_text = "用草案的 %d 栋建筑替换当前 %d 栋及其廊桥、精修和绑定。\n可撤销。若只更新道路与设施，请选下方保留建筑。" % [next.footprints.size(),plan.footprints.size()]
+		var keep := review.add_button("仅更新道路与设施",true,"site")
+		keep.disabled = next.site.road.kind=="plan"
+		review.custom_action.connect(func(_action):
+			var updated := plan.duplicate(true) as PCGBuildingPlan
+			updated.site = next.site
+			if _road_conflict(updated):
+				review.dialog_text = "道路与现有建筑相交或地面有坡度。请取消并调整道路。"
+				return
+			if _replace_plan(updated,"更新道路与设施"):
+				w.queue_free())
+		review.confirmed.connect(func():
+			if _replace_plan(next,"载入布置草案"):
+				w.queue_free()
+			else:
+				ui._note(status_label.text,true))
+		w.add_child(review)
+		review.popup_centered())
+	w.popup_centered_clamped()
+
+const Site = preload("res://scripts/district/site.gd")
+
+func _road_conflict(doc: PCGBuildingPlan) -> bool:
+	if not doc.terrain_slope.is_zero_approx():
+		return true
+	var road: Dictionary = doc.site.road
+	for i in Site.STEPS:
+		var t := float(i)/Site.STEPS
+		var u := float(i+1)/Site.STEPS
+		var h: float = road.width*.5+1.1
+		var strip := PackedVector2Array([Site.point(road,t,h),Site.point(road,t,-h),Site.point(road,u,-h),Site.point(road,u,h)])
+		for f in doc.footprints:
+			if not Geometry2D.intersect_polygons(strip,f.polygon).is_empty():
+				return true
+	return false
+
+func _sync_site():
+	landscape.visible = not plan.site.is_empty() and plan.terrain_slope.is_zero_approx()
+	ground.visible = not landscape.visible
+	if ground.visible:
+		var span := _plan_bounds()
+		ground.mesh.size = Vector3(maxf(30,span.size.x+10),.2,maxf(30,span.size.y+10))
+		ground.position = Vector3(span.get_center().x,plan.terrain_height_at(span.get_center())-.12,span.get_center().y)
+		return
+	if not infrastructure:
+		infrastructure = preload("res://scripts/district/infrastructure.gd").new(preload("res://scripts/district/district_art.gd").new())
+		infrastructure.styles = JSON.parse_string(FileAccess.get_file_as_string("res://assets/district/styles.json"))
+	var doors := {}
+	for root in building_nodes.values():
+		for part in root.find_children("*","MeshInstance3D",true,false):
+			if part.get_meta("component_role",-1) in [PCGBuildingComponentDefinition.Role.DOOR,PCGBuildingComponentDefinition.Role.DOUBLE_DOOR]:
+				doors[part.get_instance_id()] = {"door":part.position}
+	infrastructure.refresh(landscape,plan.site,doors)
+
+func _open_mask():
+	var picker := FileDialog.new()
+	picker.file_mode = FileDialog.FILE_MODE_OPEN_FILE
+	picker.access = FileDialog.ACCESS_FILESYSTEM
+	picker.filters = PackedStringArray(["*.png,*.jpg,*.jpeg,*.webp ; 平面图"])
+	picker.title = "选择浅底、深色实心建筑轮廓图"
+	add_child(picker)
+	picker.file_selected.connect(_preview_mask)
+	picker.visibility_changed.connect(func():
+		if not picker.visible: picker.queue_free())
+	picker.popup_centered_ratio(.72)
+
+func _preview_mask(path: String):
+	var dlg := ConfirmationDialog.new()
+	dlg.title = "校准图宽并确认轮廓  ·  替换当前方案，可撤销"
+	var box := VBoxContainer.new()
+	dlg.add_child(box)
+	var trace := preload("res://scripts/district/plan_trace.gd").new()
+	trace.polygon_mode = true
+	box.add_child(trace)
+	var issue := trace.load_image(path)
+	if issue!="":
+		status_label.text = issue
+		dlg.free()
+		return
+	var width := _spin_row(box,"全图宽度（米）",1,500,.1)
+	width.value = 80
+	var hint := Label.new()
+	box.add_child(hint)
+	var update := func():
+		hint.text = "识别 %d 栋  ·  右键排除，拖框补画。确认后可拖动顶点、切分或融合。" % trace.boxes.size()
+		dlg.get_ok_button().disabled = trace.boxes.is_empty()
+	trace.changed.connect(update)
+	update.call()
+	dlg.confirmed.connect(func(): _replace_plan(trace.to_plan(width.value),"导入平面轮廓"))
+	add_child(dlg)
+	dlg.visibility_changed.connect(func():
+		if not dlg.visible: dlg.queue_free())
+	dlg.popup_centered(Vector2i(850,590))
+
+func _open_sample(proposal := {}):
+	if not plan.get_footprint(selected_id):
+		status_label.text = "请先选择作为样本的建筑"
+		return
+	var window := preload("res://scripts/building/sample_layout.gd").new()
+	window.editor = self
+	window.proposal = proposal
+	add_child(window)
+	window.popup_centered_clamped(Vector2i(940,565))
+
+func _review_layout():
+	var layout = preload("res://scripts/building/sample_layout.gd")
+	if not FileAccess.file_exists(layout.OFFER):
+		status_label.text = "尚无沿路布置提案。先保存方案，再请 AI 使用 building_layout 提交。"
+		return
+	var proposal: Variant = JSON.parse_string(FileAccess.get_file_as_string(layout.OFFER))
+	var error: String = layout.validate_offer(plan,proposal)
+	if error!="":
+		status_label.text = error
+		return
+	_select_footprint(proposal.sample)
+	_open_sample(proposal)
+
+func _set_attachment_visibility(building: Node3D, enabled: bool) -> void:
+	for group in building.find_children("StandardComponents","Node3D",true,false):
+		group.visible = enabled
+
+func _show_attachments(enabled: bool) -> void:
+	var total := 0
+	for building in building_nodes.values():
+		_set_attachment_visibility(building,enabled)
+		total += int(building.get_meta("component_count",0))
+	attachment_button.text = "自动附着  ✓" if enabled else "自动附着  ·  隐藏"
+	status_label.text = ("显示" if enabled else "暂时隐藏")+" %d 个自动附着组件  ·  门窗、阳台、晾衣、女儿墙与屋顶构件  ·  平面和洞口保持不变" % total
+
+func _open_surface() -> void:
+	if not is_instance_valid(surface_window):
+		surface_window = Window.new()
+		surface_window.hide()
+		surface_window.force_native = true
+		surface_window.own_world_3d = true
+		surface_window.title = "表面组件  ·  PCG Pipeline"
+		surface_window.size = Vector2i(1280,820)
+		surface_window.close_requested.connect(surface_window.hide)
+		add_child(surface_window)
+		var tool = load("res://scenes/main.tscn").instantiate()
+		tool.return_to_building = surface_window.hide
+		surface_window.add_child(tool)
+	surface_window.show()
+	surface_window.grab_focus()
+
+func _open_pipes() -> void:
+	if pipe_pid>0 and OS.is_process_running(pipe_pid):
+		status_label.text = "PipeWeaver 已打开，请切到管道组件窗口。"
+		return
+	var path := ProjectSettings.globalize_path("res://PipeWeaver")
+	if not FileAccess.file_exists(path.path_join("project.godot")):
+		status_label.text = "缺少 PipeWeaver 工程，请检查仓库是否完整。"
+		return
+	if OS.get_name() in ["macOS","Linux"]:
+		var launcher := ProjectSettings.globalize_path("res://tools/launch_workbench.sh")
+		pipe_pid = OS.create_process("/usr/bin/env",["GODOT_BIN="+OS.get_executable_path(),"/bin/bash",launcher,"pipe"])
+	else:
+		pipe_pid = OS.create_process(OS.get_executable_path(),["--path",path])
+	status_label.text = "已启动独立 PipeWeaver 工程。可在管道窗口绘制、编辑和固化路径。" if pipe_pid>0 else "无法启动 PipeWeaver，请用 Godot 打开其 project.godot。"

@@ -269,6 +269,9 @@ func calibrate() -> Dictionary:
 		(rotated_aabb.position.x + rotated_aabb.end.x) * 0.5,
 		rotated_aabb.position.y + root_embed * rotated_aabb.size.y,
 		(rotated_aabb.position.z + rotated_aabb.end.z) * 0.5)
+	var minimum: Variant = current_task.facade_origin_min() if current_task else null
+	if minimum is Vector3:
+		origin = rotated_aabb.position-minimum
 	var inspector: RefCounted = inspector_script.new()
 	var result: Dictionary = inspector.calibrate_mesh(source_mesh, target, -origin, to_local)
 	if not result.get("ok", false):
@@ -285,7 +288,7 @@ func calibrate() -> Dictionary:
 		"root_embed": root_embed,
 		"outward_axis": outward,
 		"up_axis": up,
-		"origin_convention": "root_center",
+		"origin_convention": current_task.origin_convention if current_task else "root_center",
 		"origin_offset": origin,
 		"actions": result.get("actions", []),
 	}
@@ -553,7 +556,7 @@ func reload_published() -> Dictionary:
 	calibrated_mesh = restored_mesh
 	calibration = {"ok": true, "scale": 1.0, "target_size": current_aabb.size,
 		"root_embed": float(asset.root_embed), "outward_axis": asset.outward_axis,
-		"up_axis": asset.up_axis, "origin_convention": "root_center",
+		"up_axis": asset.up_axis, "origin_convention": current_task.origin_convention if current_task else "root_center",
 		"origin_offset": Vector3.ZERO, "actions": ["reloaded_from_publish"]}
 	whitebox_mesh = asset.whitebox_mesh
 	whitebox_report = {"ok": true, "size": asset.whitebox_mesh.get_aabb().size,
@@ -860,7 +863,11 @@ func _build_acceptance() -> Dictionary:
 			"开放网格，跳过封闭体符号检查"))
 	var root_ok := true
 	var root_detail := ""
-	if aabb.position.y > EPS:
+	var minimum: Variant = current_task.facade_origin_min() if current_task else null
+	if minimum is Vector3:
+		root_ok = aabb.position.distance_to(minimum)<.001 and absf(-aabb.position.z-_task_root_embed())<.001 and absf(root_embed_spin.value-_task_root_embed())<.001
+		root_detail = "立面挂点 · 局部最小值 %s · +Z 朝外" % str(minimum)
+	elif aabb.position.y > EPS:
 		root_ok = false
 		root_detail = "根部悬空：网格最低点 y=%0.4f > 0" % aabb.position.y
 	else:
@@ -1022,7 +1029,13 @@ func _set_status(text: String) -> void:
 func _on_task_selected(index: int) -> void:
 	if index < 0 or index >= tasks.size():
 		return
+	var previous_facade := current_task!=null and current_task.facade_origin_min()!=null
 	current_task = tasks[index]
+	if current_task.facade_origin_min()!=null:
+		visual_margin_spin.set_value_no_signal(0.01)
+		clearance_spin.set_value_no_signal(0.05)
+	elif previous_facade:
+		visual_margin_spin.set_value_no_signal(0.15)
 	_set_vec3_spins(target_size_box, current_task.target_size)
 	root_embed_spin.set_value_no_signal(float(current_task.root_embed))
 	_set_vec3_spins(outward_box, current_task.outward_axis)
@@ -1126,9 +1139,9 @@ func _build_ui() -> void:
 	calibrate_heading.text = "尺寸 / 根部 / 轴向校准"
 	calibrate_heading.add_theme_font_size_override("font_size", 15)
 	calibrate_group.add_child(calibrate_heading)
-	target_size_box = _vec3_row(calibrate_group, "目标尺寸 (m)", 0.01, 1000.0, 0.01)
+	target_size_box = _vec3_row(calibrate_group, "目标尺寸 (m)", 0.001, 1000.0, 0.001)
 	_set_vec3_spins(target_size_box, Vector3(1.0, 2.0, 0.3))
-	root_embed_spin = _spin_row(calibrate_group, "根部嵌入比例", 0.0, 1.0, 0.01, 0.12)
+	root_embed_spin = _spin_row(calibrate_group, "根部嵌入（立面用米）", 0.0, 1.0, 0.001, 0.12)
 	clearance_spin = _spin_row(calibrate_group, "净空余量 (m)", 0.0, 10.0, 0.01, 0.05)
 	visual_margin_spin = _spin_row(calibrate_group, "视觉保护区扩展 (m)", 0.0, 10.0, 0.01, 0.15)
 	outward_box = _vec3_row(calibrate_group, "外法线轴", -1.0, 1.0, 0.05)
