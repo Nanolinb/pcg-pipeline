@@ -43,6 +43,8 @@ static func collect(built: Dictionary, catalog: PCGBuildingComponentCatalog, anc
 			key += "_open"
 		var index: int = counters.get(key,0)
 		counters[key] = index+1
+		if mesh.get_meta("occluded_by_passage",false):
+			continue
 		var anchor := str(mesh.get_meta("slot_id", str(index)))
 		var category := "decoration"
 		match def.role:
@@ -61,9 +63,12 @@ static func _collect_stairs(root: Node3D,out: Array) -> void:
 	if not root.has_node("InteriorStructure"):
 		return
 	for part in root.get_node("InteriorStructure").get_children():
+		if part.get_meta("structure_kind","")==&"partition":
+			out.append(_slot(String(part.name),"partition","室内隔墙",part.get_meta("unit_size"),"walls"))
 		if part.get_meta("structure_kind","")==&"stair_flight":
+			var folded: bool = part.get_meta("folded",false)
 			out.append(_slot("%s:stair:%d" % [part.get_meta("section_id"),part.get_meta("floor")],
-				"stair_flight","标准直梯",part.get_meta("unit_size"),"stairs"))
+				"return_stair" if folded else "stair_flight","折返梯" if folded else "标准直梯",part.get_meta("unit_size"),"stairs"))
 
 func _task(row: Dictionary, style: Dictionary) -> PCGAssetTask:
 	var task := PCGAssetTask.new()

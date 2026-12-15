@@ -1,0 +1,266 @@
+extends SceneTree
+
+const Routes = preload("res://scripts/building/interior_routes.gd")
+const Doc = preload("res://scripts/building/plan_document.gd")
+var checks := 0
+var failures := 0
+var ui
+var graphical := DisplayServer.get_name()!="headless"
+
+func _initialize():
+	call_deferred("run")
+
+func check(passed: bool, label: String):
+	checks += 1
+	if not passed:
+		failures += 1
+		printerr("FAIL ",label)
+
+func capture(key: String):
+	await process_frame
+	await process_frame
+	if graphical:
+		RenderingServer.force_draw(true)
+		var image := root.get_texture().get_image()
+		check(image.save_jpg(OS.get_environment("TMPDIR").path_join("pcg-"+key+".jpg"),.95)==OK,key)
+
+func sample(w := 12.,d := 9.) -> PCGBuildingFootprint:
+	var f := PCGBuildingFootprint.new()
+	f.id = &"Studio"
+	f.polygon = PackedVector2Array([Vector2.ZERO,Vector2(w,0),Vector2(w,d),Vector2(0,d)])
+	f.floors = 3
+	f.floor_height = 3.
+	return f
+
+func winding(mesh: Mesh,label: String):
+	var arrays := mesh.surface_get_arrays(0)
+	var idx: PackedInt32Array = arrays[Mesh.ARRAY_INDEX]
+	var vertices: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+	var normals: PackedVector3Array = arrays[Mesh.ARRAY_NORMAL]
+	for i in range(0,idx.size(),3):
+		var a := vertices[idx[i]]
+		var cross := (vertices[idx[i+1]]-a).cross(vertices[idx[i+2]]-a)
+		check(cross.dot(normals[idx[i]])<0,label+" clockwise triangle "+str(i))
+
+func hit(mesh: Mesh,point: Vector3,direction: Vector3) -> bool:
+	var faces := mesh.get_faces()
+	for i in range(0,faces.size(),3):
+		var result: Variant = Geometry3D.ray_intersects_triangle(point,direction,faces[i],faces[i+1],faces[i+2])
+		if result!=null and point.distance_to(result)<2.0:
+			return true
+	return false
+
+func ray(a: Vector3,b: Vector3) -> Dictionary:
+	return root.world_3d.direct_space_state.intersect_ray(PhysicsRayQueryParameters3D.create(a,b))
+
+func geometry():
+	var f := sample()
+	var port := {"s0":4.,"s1":6.,"y0":0.,"y1":2.1,"edge_index":0}
+	for fused in [true,false]:
+		f.wall_panels_fused = fused
+		var result: Dictionary = ui.generator._build_single(f,"test",ui.catalog,[],[],null,[],true,[port])
+		check(result.errors.is_empty(),"build "+str(result.errors))
+		var building: Node3D = result.root
+		var inner := building.get_node("InnerWalls") as MeshInstance3D
+		winding(inner.mesh,"inside")
+		winding(building.get_node("WallRevealsAndCaps").mesh,"reveal")
+		if fused:
+			winding(building.get_node("OuterWalls").mesh,"outside")
+		check(not hit(inner.mesh,Vector3(5,1,1),Vector3.FORWARD),"port open")
+		check(hit(inner.mesh,Vector3(2,.25,1),Vector3.FORWARD),"solid inside")
+		building.position.x = 50
+		root.add_child(building)
+		await physics_frame
+		await physics_frame
+		var inside := ray(Vector3(52,.25,1),Vector3(52,.25,-1))
+		var outside := ray(Vector3(52,.25,-1),Vector3(52,.25,1))
+		check(not inside.is_empty() and absf(inside.position.z-.18)<.001,"inner collision")
+		check(not outside.is_empty() and absf(outside.position.z)<.001,"outer collision")
+		check(ray(Vector3(55,1,1),Vector3(55,1,-1)).is_empty(),"no invisible barrier at port")
+		building.free()
+	var compact := sample(4.,3.)
+	var stair: Dictionary = Routes.solve(compact).stair
+	check(stair.get("folded",false),"return stair fits")
+	if not stair.is_empty():
+		var parts := Routes.flight_parts(stair,0.,3.)
+		var last := 0.
+		for part in parts:
+			var y: float = part.center.y+part.size.y*.5
+			check(y>=last-.0001 and y-last<=.18001,"continuous rise")
+			last = y
+		check(is_equal_approx(last,3.),"landing")
+	check(Routes.solve(sample(2.,2.)).warning.contains("1F"),"small footprint warning")
+	for bad in [{"-1":{"stairs":[]}},{"2":{"stairs":[1000,2000,6000,2000]}},{"1":{"walls":[null]}},{"0":{"seed":1}},{"3":{"walls":[]}}]:
+		f.interior_design.levels = bad
+		check(Routes.solve(f).error!="","invalid level")
+func pointer(a: Vector2,b: Vector2,shift := false):
+	var start: Vector2 = ui.plan_editor.global_position+ui.plan_editor.world_to_screen(a)
+	var end: Vector2 = ui.plan_editor.global_position+ui.plan_editor.world_to_screen(b)
+	for down in [true,false]:
+		var point := start if down else end
+		var motion := InputEventMouseMotion.new()
+		motion.position = point
+		motion.global_position = point
+		motion.button_mask = 0 if down else MOUSE_BUTTON_MASK_LEFT
+		motion.relative = Vector2.ZERO if down else end-start
+		root.push_input(motion,true)
+		var click := InputEventMouseButton.new()
+		click.position = point
+		click.global_position = point
+		click.button_index = MOUSE_BUTTON_LEFT
+		click.pressed = down
+		click.shift_pressed = shift
+		root.push_input(click,true)
+		await process_frame
+	await process_frame
+
+func run():
+	ui = load("res://scenes/building_workbench.tscn").instantiate()
+	ui.project_path = "user://interior_test_%d.json" % Time.get_ticks_usec()
+	root.add_child(ui)
+	await process_frame
+	await geometry()
+	await more_checks()
+	var plan := PCGBuildingPlan.new()
+	plan.footprints.append(sample())
+	check(ui._replace_plan(plan,"test"),"fixture "+ui.status_label.text)
+	ui._select_footprint(&"Studio")
+	await process_frame
+	var tools = ui.floor_tools
+	var original: Vector3 = ui.camera_target
+	ui.floor_tab.pressed.emit()
+	await process_frame
+	check(tools.visible and ui.plan_editor.floor_tools==tools,"inline editor")
+	tools._use(2)
+	await pointer(Vector2(2,2),Vector2(8,2))
+	tools.select_level(1)
+	await pointer(Vector2(9,7),Vector2(3,7))
+	tools._mode("halls")
+	await pointer(Vector2(1,4.5),Vector2(11,4.5))
+	tools._mode("walls")
+	await pointer(Vector2(1,3.25),Vector2(5,3.25))
+	await pointer(Vector2(6.5,3.25),Vector2(11,3.25))
+	await capture("floor")
+	var f: PCGBuildingFootprint = ui.plan.footprints[0]
+	var solved := Routes.solve(f)
+	check(solved.error=="" and solved.levels[1].walls.size()==2 and solved.levels[1].halls.size()==1,"drawing "+tools.hint.text+str(f.interior_design))
+	check(solved.levels[0].walls.is_empty() and solved.levels[2].stair.is_empty(),"floor isolation")
+	var batch: Dictionary = ui.assets.forecast(ui.plan,ui.building_nodes,ui.catalog)
+	check(batch.error=="" and batch.requirements.filter(func(r): return r.family=="partition").size()==2,"different partition lengths")
+	var good := Doc.revision(ui.plan)
+	await pointer(Vector2(5,1),Vector2(5,8))
+	check(Doc.revision(ui.plan)==good,"reject wall through hall")
+	ui.undo_redo.undo()
+	check(Doc.revision(ui.plan)!=good,"undo")
+	ui.undo_redo.redo()
+	check(Doc.revision(ui.plan)==good,"redo")
+	ui._change_parameter(&"floors",2)
+	check(Doc.revision(ui.plan)==good,"do not lose upper flight")
+	ui._save_plan()
+	var saved := Doc.read(ui.catalog,ui.project_path)
+	check(saved.error=="" and Doc.revision(saved.plan)==good,"round trip "+str(saved.error))
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(ui.project_path))
+	var structure: Node3D = ui.building_nodes.Studio.get_node("InteriorStructure")
+	for level in [1,2]:
+		var slab: MeshInstance3D = structure.get_node("Floor_Studio_0_%d" % level)
+		for z in [2.,7.]:
+			check(hit(slab.mesh,Vector3(5,1,z),Vector3.DOWN)==(z!=[2.,7.][level-1]),"cut follows lower flight")
+	await physics_frame
+	await physics_frame
+	check(not ray(Vector3(2,3.5,4),Vector3(2,2.5,4)).is_empty(),"slab collision")
+	check(ray(Vector3(5,3.5,2),Vector3(5,2.5,2)).is_empty(),"no hidden floor over stair")
+	check(not ray(Vector3(5,2.5,2),Vector3(5,1,2)).is_empty(),"tread collision")
+	check(not ray(Vector3(2,.5,4),Vector3(2,-.5,4)).is_empty(),"ground collision")
+	check(not ray(Vector3(3,4,3),Vector3(3,4,3.6)).is_empty(),"partition blocks")
+	check(ray(Vector3(5.75,4,3),Vector3(5.75,4,3.6)).is_empty(),"door gap")
+	check(ray(Vector3(3,1,3),Vector3(3,1,3.6)).is_empty(),"no wall below")
+	ui.footprint_tab_button.pressed.emit()
+	ui._split_selected()
+	check(Doc.revision(ui.plan)==good and ui.status_label.text.contains("切分边"),"split across authored flight rolled back")
+	check(not tools.visible and ui.camera_target==original,"restore camera")
+	var inner: MeshInstance3D = ui.building_nodes.Studio.get_node("InnerWalls")
+	var original_material := inner.material_override
+	ui._toggle_interior_preview()
+	check(inner.material_override==original_material and original_material.transparency==BaseMaterial3D.TRANSPARENCY_DISABLED,"opaque far wall")
+	await capture("section")
+	ui._toggle_interior_preview()
+	if graphical:
+		ui.camera.fov = 80.
+		ui.camera.position = Vector3(1.5,1.55,7.9)
+		ui.camera.look_at(Vector3(5.5,1.45,1.))
+		await capture("inside")
+	ui.free()
+	await process_frame
+	print("INTERIOR_LEVELS: ","PASS" if failures==0 else "FAIL"," checks=",checks," failed=",failures)
+	quit(1 if failures else 0)
+
+func more_checks():
+	var source := sample()
+	var first := sample(6.,9.).polygon
+	var second := PackedVector2Array([Vector2(12,0),Vector2(12,9),Vector2(6,9),Vector2(6,0)])
+	Routes.edit(source.interior_design,1,"walls",[7000,5500,9000,5500])
+	var divided := Routes.split(source,first,second)
+	check(divided.error=="" and divided.first.levels["1"].walls.is_empty(),"line assigned once "+divided.error)
+	var right := source.duplicate(true) as PCGBuildingFootprint
+	right.polygon = second
+	right.interior_design = divided.second
+	var wall: Dictionary = Routes.solve(right).levels[1].walls[0]
+	check(wall.a.is_equal_approx(Vector2(7,5.5)) and wall.b.is_equal_approx(Vector2(9,5.5)),"re-encode in rotated frame")
+	var original := Doc.revision(ui.plan)
+	ui.floor_tab.pressed.emit()
+	await process_frame
+	ui.floor_tools.example()
+	await process_frame
+	check(ui.plan.footprints.size()==4 and ui.floor_tools.level==1 and ui.floor_tools.visible,"append example")
+	ui.undo_redo.undo()
+	check(Doc.revision(ui.plan)==original,"undo sample")
+	ui.footprint_tab_button.pressed.emit()
+	var plan := PCGBuildingPlan.new()
+	var a := sample(8.,8.)
+	var b := sample(8.,8.)
+	b.id = &"Annex"
+	b.floor_height = 3.4
+	b.wall_panels_fused = false
+	for i in b.polygon.size():
+		b.polygon[i].x += 6
+	plan.footprints.assign([a,b])
+	check(ui._replace_plan(plan,"fusion"),"fusion plan")
+	ui._select_footprint(a.id)
+	ui._select_footprint(b.id,true)
+	ui._fuse_selected()
+	await physics_frame
+	await physics_frame
+	var owner: Node3D = ui.building_nodes.Annex
+	var interior: Node3D = owner.get_node("InteriorStructure")
+	check(interior.get_meta("floor_connection_count")>0,"split-level connections")
+	check(ray(Vector3(5.,1,4.),Vector3(9.,1,4.)).is_empty(),"both overlapping walls open")
+	check(not ray(Vector3(5.,.25,2.),Vector3(9.,.25,2.)).is_empty(),"overlap outside portal remains closed")
+	ui._on_section_selected(a.id)
+	ui.floor_tab.pressed.emit()
+	ui.floor_tools.select_level(1)
+	ui.floor_tools._mode("walls")
+	await pointer(Vector2(1,4.5),Vector2(4,4.5))
+	var parent: PCGBuildingFootprint = ui.plan.footprints[0]
+	for section in parent.fused_sections:
+		check(section.interior_design.has("levels")==(section.id==a.id),"isolated fusion source")
+	ui.footprint_tab_button.pressed.emit()
+	ui._separate_selected()
+	check(ui.plan.get_footprint(a.id).interior_design.has("levels"),"partition persists after separation")
+	var small := sample(4.,3.)
+	var model: Dictionary = ui.generator.build_building(small,"test",ui.catalog)
+	var slots := preload("res://scripts/district/demand.gd").collect({"root":model.root},ui.catalog,{})
+	check(slots.filter(func(slot): return slot.family=="return_stair").size()==2,"two return stairs counted")
+	model.root.free()
+	for shape in [sample(),PCGBuildingPlan.demo().footprints[0]]:
+		for angle in [.0,.3,1.57]:
+			var target := shape.duplicate(true) as PCGBuildingFootprint
+			for i in target.polygon.size():
+				target.polygon[i] = target.polygon[i].rotated(angle)+Vector2(-17,6)
+			var result := PCGBuildingMeshFactory.thick_shell(target.normalized_polygon(),target.height(),.18)
+			check(result.errors.is_empty(),"rotated shell")
+			winding(result.inner,"rotated inner")
+			for column in PCGBuildingInteriorGenerator.new()._column_parts(target,[]):
+				for i in target.polygon.size():
+					var p := Vector2(column.center.x,column.center.z)
+					var q := Geometry2D.get_closest_point_to_segment(p,target.polygon[i],target.polygon[(i+1)%target.polygon.size()])
+					check(q.distance_to(p)>.29,"column inset at corners")

@@ -30,6 +30,7 @@ const NODE_PICK_RADIUS := 12.0
 const EDGE_PICK_RADIUS := 12.0
 
 const Site = preload("res://scripts/district/site.gd")
+var floor_tools
 var plan: PCGBuildingPlan
 var selected_id: StringName = &""
 var selected_ids: Array[StringName] = []
@@ -113,6 +114,8 @@ func fit_to_content() -> void:
 			continue
 		for point in bridge.node_positions():
 			points.append(Vector2(point.x, point.z))
+	if floor_tools:
+		points = floor_tools.section.normalized_polygon()
 	if points.is_empty():
 		_zoom = 1.0
 		_pan_offset = Vector2.ZERO
@@ -133,6 +136,9 @@ func _pixels_per_meter() -> float:
 
 func _gui_input(event: InputEvent) -> void:
 	if plan == null:
+		return
+	if floor_tools and floor_tools.handle(event):
+		accept_event()
 		return
 	if event is InputEventMouseButton:
 		if event.pressed and event.button_index in [MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN]:
@@ -510,6 +516,9 @@ func _draw() -> void:
 			var color := Color("2b4149") if grid % 5 != 0 else Color("39535d")
 			var p: Vector2 = axis*(origin.dot(axis)+grid*stride)
 			draw_line(p,p+axis.orthogonal().abs()*size,color,1.0)
+	if floor_tools:
+		floor_tools.paint()
+		return
 	var road := _street()
 	if not road.is_empty():
 		for i in road.size():

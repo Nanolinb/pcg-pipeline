@@ -75,6 +75,7 @@ run_test "project versions" run_versions
 run_test "architecture guard" python3 "$ROOT_DIR/tools/check_architecture.py"
 run_logged_test "Surface Component headless smoke" "PCG_SMOKE_TEST_PASS" "$GODOT_BIN" --headless --path "$ROOT_DIR" -s scripts/tests/run_smoke_test.gd
 run_logged_test "building plan workbench" "BUILDING_TEST_RESULT: PASS" "$GODOT_BIN" --headless --path "$ROOT_DIR" -s scripts/tests/run_building_test.gd
+run_logged_test "interior levels and wall visibility" "INTERIOR_LEVELS: PASS" "$GODOT_BIN" --headless --path "$ROOT_DIR" -s scripts/tests/run_interior_levels_test.gd
 run_logged_test "wall panel unit data" "WALL_PANEL_TEST_RESULT: PASS" "$GODOT_BIN" --headless --path "$ROOT_DIR" -s scripts/tests/run_wall_panel_test.gd
 run_logged_test "native plan and L1 integration" "PLAN_INTEGRATION: PASS" "$GODOT_BIN" --headless --path "$ROOT_DIR" -s scripts/tests/run_plan_integration.gd
 run_logged_test "district workbench" "DISTRICT_RESULT: PASS" "$GODOT_BIN" --headless --path "$ROOT_DIR" -s scripts/tests/run_district_test.gd

@@ -13,6 +13,7 @@ var drawing := false
 var status := Label.new()
 var stairs_button: Button
 var hall_button: Button
+var wall_button: Button
 var program := OptionButton.new()
 var history := []
 var focus := Vector2.ZERO
@@ -42,9 +43,11 @@ func _ready():
 	program.item_selected.connect(_change_use)
 	stairs_button = _button(row,"楼梯  ↗",_mode.bind("stairs"))
 	hall_button = _button(row,"通道  ＋",_mode.bind("halls"))
+	wall_button = _button(row,"隔墙",_mode.bind("walls"))
 	_button(row,"撤回上笔",_undo)
 	_button(row,"恢复自动梯",_auto)
 	_button(row,"清空通道",_clear)
+	_button(row,"清空隔墙",_clear_walls)
 	layout.add_child(note)
 	canvas.custom_minimum_size = Vector2(650,345)
 	canvas.size_flags_vertical = Control.SIZE_EXPAND_FILL
@@ -63,12 +66,13 @@ func edit(footprint: PCGBuildingFootprint):
 	history.clear()
 	drawing = false
 	_refresh()
-	popup_centered(Vector2i(774,560))
+	popup_centered(Vector2i(840,560))
 
 func _mode(value: String):
 	draw_mode = value
 	stairs_button.disabled = draw_mode=="stairs"
 	hall_button.disabled = draw_mode=="halls"
+	wall_button.disabled = draw_mode=="walls"
 
 func _change_use(index: int):
 	_remember()
@@ -93,6 +97,11 @@ func _clear():
 	section.interior_design.halls = []
 	_refresh()
 
+func _clear_walls():
+	_remember()
+	section.interior_design.erase("walls")
+	_refresh()
+
 func _submit():
 	if solution.error=="":
 		submitted.emit(section.id,section.interior_design.duplicate(true))
@@ -102,8 +111,8 @@ func _refresh():
 	program.select(Routes.USES.keys().find(spec.use))
 	solution = Routes.solve(section)
 	var auto := "自动" if spec.stairs.is_empty() else "手绘"
-	note.text = "左键拖线，右键撤回   /   %s梯宽 %.2f m   /   通道宽 %.2f m   /   标准层重复" % [auto,Routes.STAIR[spec.use],Routes.AISLE[spec.use]]
-	status.text = "橙色箭头指向上层，青色通道预留净宽。拖线重设楼梯，通道可连续添加。"
+	note.text = "左键拖线，右键撤回   /   %s梯宽 %.2f m   /   通道宽 %.2f m   /   标准层 · 保留单层覆盖" % [auto,Routes.STAIR[spec.use],Routes.AISLE[spec.use]]
+	status.text = "橙色为上行梯，青色为通道，浅色为隔墙。分段绘制隔墙可预留门口。"
 	if section.floors==1:
 		status.text = "单层建筑只预留梯线，增加楼层后生成梯段。"
 	if solution.error!="" or solution.warning!="":
@@ -143,22 +152,7 @@ func _draw_map():
 	pts.append(pts[0])
 	canvas.draw_polyline(pts,Color("aac1d2"),3,true)
 	canvas.draw_string(ThemeDB.fallback_font,Vector2(14,22),"%.0f m / 格" % pitch,HORIZONTAL_ALIGNMENT_LEFT,-1,14,Color("c4d3dd"))
-	for hall in solution.halls:
-		canvas.draw_colored_polygon(_map_points(hall.zone),Color("35c7b390"))
-		canvas.draw_line(project(hall.a),project(hall.b),Color("82ffe1"),2,true)
-	if not solution.stair.is_empty():
-		var stair: Dictionary = solution.stair
-		var p := _map_points(stair.zone)
-		canvas.draw_colored_polygon(p,Color("bf7640"))
-		var n := ceili(section.floor_height/Routes.MAX_RISE)
-		for i in n:
-			var t := float(i)/n
-			canvas.draw_line(p[0].lerp(p[1],t),p[3].lerp(p[2],t),Color("f3bf85"),1,true)
-		var a := project(stair.a)
-		var b := project(stair.b)
-		canvas.draw_line(a,b,Color.WHITE,3,true)
-		for angle in [-.5,.5]:
-			canvas.draw_line(b,b+(a-b).normalized().rotated(angle)*14,Color.WHITE,3,true)
+	paint_routes(canvas,solution,project,section.floor_height)
 	if drawing:
 		var col := Color("ffc67b") if draw_mode=="stairs" else Color("72f2e2")
 		canvas.draw_line(project(start),project(end),col,3,true)
@@ -184,13 +178,49 @@ func _drag(event):
 		drawing = false
 		_remember()
 		var coords := Routes.encode(section,start,p)
-		if draw_mode=="stairs":
-			section.interior_design.stairs = coords
-		else:
-			section.interior_design.halls.append(coords)
+		Routes.edit(section.interior_design,-1,draw_mode,coords)
 		_refresh()
 		if solution.error!="":
 			var message: String = solution.error
 			_undo()
 			status.text = message
 			status.add_theme_color_override("font_color",Color("ffb27b"))
+
+static func paint_routes(view: Control,plan: Dictionary,project_point: Callable,height: float):
+	for field in ["halls","walls","stair","incoming"]:
+		var routes: Array = plan[field] if plan[field] is Array else [plan[field]]
+		for route in routes:
+			if route.is_empty():
+				continue
+			var p := PackedVector2Array()
+			for q in route.zone:
+				p.append(project_point.call(q))
+			var a: Vector2 = project_point.call(route.a)
+			var b: Vector2 = project_point.call(route.b)
+			match field:
+				"incoming":
+					p.append(p[0])
+					view.draw_polyline(p,Color("cd9dff"),2,true)
+				"walls":
+					view.draw_colored_polygon(p,Color("dfeaea"))
+					view.draw_line(a,b,Color("dfeaea"),2,true)
+				"halls":
+					view.draw_colored_polygon(p,Color("35c7b390"))
+					view.draw_line(a,b,Color("82ffe1"),2,true)
+				"stair":
+					view.draw_colored_polygon(p,Color("bf7640"))
+					var folded: bool = route.get("folded",false)
+					var n := ceili(height/Routes.MAX_RISE/(2 if folded else 1))
+					var ratio: float = 1.-Routes.LANDING/route.a.distance_to(route.b) if folded else 1.
+					for i in n+1:
+						var t := float(i)/n*ratio
+						view.draw_line(p[0].lerp(p[1],t),p[3].lerp(p[2],t),Color("f3bf85"),1,true)
+					if folded:
+						var side := (p[3]-p[0])*.25
+						view.draw_polyline(PackedVector2Array([a-side,b-side,b+side]),Color.WHITE,2,true)
+						var previous := a
+						a = b+side
+						b = previous+side
+					view.draw_line(a,b,Color.WHITE,2,true)
+					for angle in [-.5,.5]:
+						view.draw_line(b,b+(a-b).normalized().rotated(angle)*10,Color.WHITE,2,true)

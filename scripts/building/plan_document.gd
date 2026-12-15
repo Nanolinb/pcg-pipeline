@@ -6,7 +6,6 @@ const PATH := "user://building-plan.json"
 const BATCH := "user://building-demand.json"
 static var CHILDREN := {"footprints":PCGBuildingFootprint,"fused_sections":PCGBuildingFootprint,
 	"connectors":PCGSkybridgeConnector,"skybridges":PCGSkybridgeDefinition}
-const Routes = preload("res://scripts/building/interior_routes.gd")
 const Design = preload("res://scripts/district/level_design.gd")
 
 static func fields(obj: Resource) -> Array:
@@ -107,10 +106,6 @@ static func validate(plan: PCGBuildingPlan, catalog: PCGBuildingComponentCatalog
 				return "分区 ID 重复或楼层参数越界"
 			ids[section.id] = true
 			errors.append_array(catalog.binding_errors(section))
-			if errors.is_empty():
-				var route := Routes.solve(section)
-				if route.error!="":
-					return str(section.id)+" · "+route.error
 	for c in plan.connectors:
 		if not plan.get_footprint(c.building_id):
 			return "结合点缺少关联建筑"

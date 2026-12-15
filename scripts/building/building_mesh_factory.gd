@@ -246,7 +246,7 @@ static func caps(polygon: PackedVector2Array, height: float, openings: Array = [
 # 单块墙板网格：局部 [0,width]×[0,height] 墙面，法线朝局部 +Z（放置基底的第三轴），
 # 开口仅 passage 使用，保留与整栋挤出一致的五面内凹洞道原语。
 static func wall_panel(width: float, height: float, openings: Array = [],
-			origin_uv := Vector2.ZERO, facade_size := Vector2.ZERO) -> ArrayMesh:
+			origin_uv := Vector2.ZERO, facade_size := Vector2.ZERO, shell_backed := false) -> ArrayMesh:
 	var vertices := PackedVector3Array()
 	var normals := PackedVector3Array()
 	var uvs := PackedVector2Array()
@@ -256,7 +256,9 @@ static func wall_panel(width: float, height: float, openings: Array = [],
 		y_cuts.append(clampf(float(opening.get("y0", 0.0)), 0.0, height))
 		y_cuts.append(clampf(float(opening.get("y1", 0.0)), 0.0, height))
 	_add_opening_wall(vertices, normals, uvs, indices,
-		Vector3.ZERO, Vector3.LEFT, width, Vector3.BACK, height, openings, _unique_sorted(y_cuts))
+		Vector3.ZERO, Vector3.LEFT, width, Vector3.BACK, height, openings, _unique_sorted(y_cuts), {}, shell_backed)
+	if vertices.is_empty():
+		return null
 	var chart := WallUV.trim_charts(uvs)
 	if facade_size==Vector2.ZERO:
 		facade_size = Vector2(width,height)
@@ -368,6 +370,13 @@ static func _emit_wall_quad(vertices: PackedVector3Array, normals: PackedVector3
 		_wall_point(base, dir, s1, y1), _wall_point(base, dir, s0, y1),
 	]), outward, PackedVector2Array([
 		Vector2(s0, y0), Vector2(s1, y0), Vector2(s1, y1), Vector2(s0, y1)]))
+	# Godot front faces are clockwise. The inner skin shares facade U with
+	# the outside, so reverse its indices, keeping UV seams and tangents intact.
+	if dir.cross(Vector3.UP).dot(outward) > 0.0:
+		for i in [indices.size()-6, indices.size()-3]:
+			var previous := indices[i+1]
+			indices[i+1] = indices[i+2]
+			indices[i+2] = previous
 
 static func _wall_point(base: Vector3, dir: Vector3, s: float, y: float) -> Vector3:
 	return base + dir * s + Vector3.UP * y

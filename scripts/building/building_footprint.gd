@@ -99,6 +99,12 @@ func validation_errors() -> PackedStringArray:
 					errors.append("分区 %s 的楼层偏移不能为负数。" % section.id)
 				elif section.floors + fused_floor_offsets[index] != floors:
 					errors.append("分区 %s 未保持融合顶部差。" % section.id)
+	elif floors<1 or floors>12 or not is_finite(floor_height) or floor_height<2. or floor_height>5.:
+		errors.append("楼层须为 1–12 层，层高须为 2–5 m。")
+	elif errors.is_empty() and interior_design != preload("res://scripts/building/interior_routes.gd").DEFAULT:
+		var routes := preload("res://scripts/building/interior_routes.gd").solve(self)
+		if routes.error!="":
+			errors.append(routes.error)
 	return errors
 
 func semantic_data() -> Dictionary:
