@@ -4,6 +4,7 @@ extends Control
 
 signal footprint_selected(id: StringName, additive: bool)
 signal section_selected(id: StringName)
+signal outline_selected(hit: Dictionary)
 signal vertex_drag_started(id: StringName)
 signal footprint_edited(id: StringName)
 signal footprint_move_started(id: StringName)
@@ -26,6 +27,16 @@ signal zoom_changed(value: float)
 
 enum InteractionMode { FOOTPRINT, CONNECTOR, BRIDGE_NODE, BRIDGE_ADD, BRIDGE_REMOVE }
 
+const Contour = preload("res://scripts/building/footprint_curve.gd")
+var outline_focus := {}
+var outline_bar: HBoxContainer
+var insert_button: Button
+var handles_button: Button
+var remove_button: Button
+var _hover := {}
+var _outline_side := -1
+var _pending_crossing := {}
+var _moved_knot := false
 const NODE_PICK_RADIUS := 12.0
 const EDGE_PICK_RADIUS := 12.0
 
@@ -59,6 +70,149 @@ func _init() -> void:
 	mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
 	clip_contents = true
 
+func add_outline_tools(parent: Container):
+	outline_bar = HBoxContainer.new()
+	parent.add_child(outline_bar)
+	insert_button = _tool("＋ 边上加点","点亮后单击外边线，也可直接双击边线加点")
+	insert_button.toggle_mode = true
+	insert_button.toggled.connect(func(_pressed): _hover = {}; queue_redraw())
+	handles_button = _tool("贝塞尔手柄","选中一个轮廓节点，开启或收起它的两侧手柄")
+	handles_button.toggle_mode = true
+	handles_button.pressed.connect(_edit_knot.bind(false))
+	remove_button = _tool("删点","移除当前节点，保留至少三个节点")
+	remove_button.pressed.connect(_edit_knot.bind(true))
+	mouse_exited.connect(func(): _hover = {}; queue_redraw())
+	focus_knot({})
+
+func _tool(label: String,hint: String) -> Button:
+	var btn := Button.new()
+	btn.text = label
+	btn.focus_mode = Control.FOCUS_NONE
+	btn.tooltip_text = hint
+	btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	btn.add_theme_color_override("font_pressed_color",Color("73e2cf"))
+	outline_bar.add_child(btn)
+	return btn
+
+func _target(hit: Dictionary) -> PCGBuildingFootprint:
+	if not plan or hit.is_empty():
+		return null
+	var f := plan.get_footprint(hit.id)
+	if not f or not f.is_fused():
+		return f if hit.get("section_id",&"")==&"" else null
+	for section in f.fused_sections:
+		if section.id==hit.get("section_id",&""):
+			return section
+	return null
+
+func focus_knot(hit: Dictionary):
+	var f := _target(hit)
+	if f and (hit.index<0 or hit.index>=f.polygon.size()):
+		f = null
+	outline_focus = hit if f else {}
+	if outline_bar:
+		handles_button.disabled = not f
+		handles_button.set_pressed_no_signal(f!=null and Contour.active(f,hit.index))
+		remove_button.disabled = not f or f.polygon.size()<=3
+	queue_redraw()
+
+func _edit_knot(remove: bool):
+	var hit := outline_focus
+	var f := _target(hit)
+	if not f or (remove and f.polygon.size()<=3):
+		return
+	vertex_drag_started.emit(hit.id)
+	if remove:
+		Contour.remove(f,hit.index)
+	else:
+		Contour.toggle(f,hit.index)
+	footprint_edited.emit(hit.id)
+	vertex_drag_finished.emit(hit.id)
+	outline_selected.emit({} if remove else hit)
+
+func _pick_outline(position: Vector2) -> Dictionary:
+	var point := screen_to_world(position)
+	var best := {}
+	var distance := 9./_pixels_per_meter()
+	for f in plan.footprints:
+		if not f:
+			continue
+		var outline := f.normalized_polygon() if f.is_fused() else PackedVector2Array()
+		for source in f.fused_sections if f.is_fused() else [f]:
+			var indices := []
+			var line := Contour.sample(source,indices)
+			for i in line.size():
+				var q := Geometry2D.get_closest_point_to_segment(point,line[i],line[(i+1)%line.size()])
+				if point.distance_to(q)>distance:
+					continue
+				if f.is_fused() and not _on_outline(outline,q):
+					continue
+				distance = point.distance_to(q)
+				best = {"id":f.id,"section_id":source.id if f.is_fused() else &"","index":indices[i],"point":q}
+	return best
+
+func _on_outline(poly: PackedVector2Array,p: Vector2) -> bool:
+	for i in poly.size():
+		if Geometry2D.get_closest_point_to_segment(p,poly[i],poly[(i+1)%poly.size()]).distance_to(p)<.001:
+			return true
+	return false
+
+func _insert_knot(position: Vector2):
+	var hit := _pick_outline(position)
+	if hit.is_empty():
+		return
+	var f := _target(hit)
+	var next: int = (hit.index+1)%f.polygon.size()
+	var margin := maxf(.051,5./_pixels_per_meter())
+	if minf(f.polygon[hit.index].distance_to(hit.point),f.polygon[next].distance_to(hit.point))<margin:
+		return
+	footprint_selected.emit(hit.id,false)
+	vertex_drag_started.emit(hit.id)
+	section_selected.emit(hit.section_id)
+	var index := Contour.insert(f,hit.index,hit.point)
+	if index>=0:
+		footprint_edited.emit(hit.id)
+	vertex_drag_finished.emit(hit.id)
+	if index>=0:
+		hit.index = index
+		outline_selected.emit(hit)
+		insert_button.set_pressed_no_signal(false)
+	_hover = {}
+
+func _handle_hit(position: Vector2) -> int:
+	var f := _target(outline_focus)
+	if f:
+		var i: int = outline_focus.index
+		if Contour.active(f,i):
+			for side in 2:
+				var tip := world_to_screen(f.polygon[i]+f.handles[2*i+side])
+				if tip.distance_to(position)<=8. and tip.distance_to(position)<world_to_screen(f.polygon[i]).distance_to(position):
+					return side
+	return -1
+
+func _draw_knots():
+	if not outline_bar or interaction_mode!=InteractionMode.FOOTPRINT:
+		return
+	var f := _target(outline_focus)
+	if f:
+		var i: int = outline_focus.index
+		var node := world_to_screen(f.polygon[i])
+		if Contour.active(f,i):
+			for side in 2:
+				var tip := world_to_screen(f.polygon[i]+f.handles[2*i+side])
+				draw_line(node,tip,Color("0d2735"),4,true)
+				draw_line(node,tip,Color("79fbe9"),1.7,true)
+				draw_circle(tip,6,Color("0d2735"))
+				draw_circle(tip,4,Color("79fbe9"))
+		draw_circle(node,8,Color("10272f"))
+		draw_circle(node,6,Color("ffb35b"))
+		draw_circle(node,2.5,Color.WHITE)
+	if not _hover.is_empty():
+		var q := world_to_screen(_hover.point)
+		draw_circle(q,9,Color("17373e"))
+		for axis in [Vector2.RIGHT,Vector2.DOWN]:
+			draw_line(q-axis*5,q+axis*5,Color("85ffe2"),2,true)
+
 func set_plan(value: PCGBuildingPlan) -> void:
 	plan = value
 	queue_redraw()
@@ -69,6 +223,8 @@ func select_footprint(id: StringName) -> void:
 	queue_redraw()
 
 func set_selection(ids: Array[StringName], primary: StringName) -> void:
+	if not outline_focus.is_empty() and outline_focus.id!=primary:
+		focus_knot({})
 	selected_ids = ids.duplicate()
 	selected_id = primary
 	selected_section_id = &""
@@ -76,6 +232,10 @@ func set_selection(ids: Array[StringName], primary: StringName) -> void:
 
 func set_interaction_mode(mode: int) -> void:
 	interaction_mode = mode
+	if outline_bar:
+		outline_bar.visible = mode==InteractionMode.FOOTPRINT
+		insert_button.set_pressed_no_signal(false)
+		_hover = {}
 	if mode != InteractionMode.BRIDGE_NODE and mode != InteractionMode.BRIDGE_ADD \
 			and mode != InteractionMode.BRIDGE_REMOVE:
 		selected_bridge_id = &""
@@ -134,6 +294,15 @@ func fit_to_content() -> void:
 func _pixels_per_meter() -> float:
 	return maxf(1.0, minf(size.x, size.y) / 14.0) * _zoom
 
+func cancel_vertex_drag():
+	_drag_id = &""
+	_drag_section_id = &""
+	_pending_crossing = {}
+	_drag_intersection.clear()
+	_drag_vertex = -1
+	_outline_side = -1
+	focus_knot({})
+
 func _gui_input(event: InputEvent) -> void:
 	if plan == null:
 		return
@@ -160,7 +329,10 @@ func _gui_input(event: InputEvent) -> void:
 					InteractionMode.BRIDGE_REMOVE:
 						_handle_remove_click(event.position)
 					_:
-						_handle_footprint_click(event.position, event.shift_pressed)
+						if outline_bar and not event.shift_pressed and (event.double_click or insert_button.button_pressed):
+							_insert_knot(event.position)
+						else:
+							_handle_footprint_click(event.position, event.shift_pressed)
 				_last_pan_position = event.position
 				queue_redraw()
 		else:
@@ -170,6 +342,8 @@ func _gui_input(event: InputEvent) -> void:
 					_drag_id = &""
 					_drag_section_id = &""
 					_drag_intersection.clear()
+					_pending_crossing = {}
+					_outline_side = -1
 					_drag_vertex = -1
 				if _drag_connector != &"":
 					connector_move_finished.emit(_drag_connector)
@@ -186,17 +360,27 @@ func _gui_input(event: InputEvent) -> void:
 			_panning = false
 		accept_event()
 	elif event is InputEventMouseMotion:
+		# Focus changes can inject an unpressed hover between press and release.
+		# Never apply that unrelated pointer position as a geometry edit.
+		if (_drag_vertex>=0 or _drag_building) and not (event.button_mask & MOUSE_BUTTON_MASK_LEFT):
+			return
 		if _drag_connector != &"":
 			var point := screen_to_world(event.position)
 			connector_moved.emit(_drag_connector,
 				Vector3(snappedf(point.x, 0.25), 0.0, snappedf(point.y, 0.25)))
 			queue_redraw()
 		elif _drag_vertex >= 0:
+			if not _moved_knot and event.position.distance_to(_last_pan_position)<.5:
+				return
+			_moved_knot = true
 			var footprint := plan.get_footprint(_drag_id)
 			if footprint != null:
 				var point := screen_to_world(event.position)
 				point.x = snappedf(point.x, 0.25)
 				point.y = snappedf(point.y, 0.25)
+				if not _pending_crossing.is_empty():
+					_begin_intersection_drag(_pending_crossing)
+					_pending_crossing = {}
 				if not _drag_intersection.is_empty():
 					for participant in _drag_intersection["participants"]:
 						participant["section"].polygon[participant["vertex_index"]] = point
@@ -207,7 +391,12 @@ func _gui_input(event: InputEvent) -> void:
 							if section.id == _drag_section_id:
 								target = section
 								break
-					target.polygon[_drag_vertex] = point
+					if _outline_side>=0:
+						var offset := screen_to_world(event.position)-target.polygon[_drag_vertex]
+						if offset.length()>.05:
+							target.handles[2*_drag_vertex+_outline_side] = offset
+					else:
+						target.polygon[_drag_vertex] = point
 				footprint_edited.emit(_drag_id)
 				queue_redraw()
 		elif _drag_node >= 0:
@@ -235,31 +424,41 @@ func _gui_input(event: InputEvent) -> void:
 			_pan_offset += event.position - _last_pan_position
 			_last_pan_position = event.position
 			queue_redraw()
+		elif outline_bar and interaction_mode==InteractionMode.FOOTPRINT:
+			_hover = {}
+			if insert_button.button_pressed or (_handle_hit(event.position)<0 and _pick_vertex(event.position).is_empty()):
+				_hover = _pick_outline(event.position)
+			queue_redraw()
 		accept_event()
 
 func _handle_footprint_click(position: Vector2, additive: bool = false) -> void:
-	var vertex_hit := _pick_vertex(position)
+	_hover = {}
+	_moved_knot = false
+	_outline_side = _handle_hit(position)
+	var vertex_hit := outline_focus if _outline_side>=0 else _pick_vertex(position)
 	if not vertex_hit.is_empty():
 		selected_id = vertex_hit["id"]
 		_drag_id = selected_id
 		_drag_vertex = vertex_hit["index"]
 		_drag_section_id = vertex_hit.get("section_id", &"")
-		selected_section_id = _drag_section_id
-		if vertex_hit.get("kind", &"source") == &"intersection":
-			_begin_intersection_drag(vertex_hit)
-		footprint_selected.emit(selected_id, false)
-		section_selected.emit(selected_section_id)
+		var crossing: bool = vertex_hit.get("kind", &"source") == &"intersection"
+		if crossing:
+			_pending_crossing = vertex_hit
+		footprint_selected.emit(selected_id,false)
 		vertex_drag_started.emit(selected_id)
+		section_selected.emit(_drag_section_id)
+		outline_selected.emit({} if crossing else vertex_hit)
 	else:
+		outline_selected.emit({})
 		var footprint := _pick_footprint(screen_to_world(position))
 		if footprint != null:
 			selected_id = footprint.id
 			_drag_id = selected_id
 			_drag_building = true
 			_last_building_world = screen_to_world(position)
-			selected_section_id = _section_at_point(footprint, screen_to_world(position))
+			var section_id := _section_at_point(footprint, screen_to_world(position))
 			footprint_selected.emit(selected_id, additive)
-			section_selected.emit(selected_section_id)
+			section_selected.emit(section_id)
 			footprint_move_started.emit(selected_id)
 		else:
 			_panning = true
@@ -283,8 +482,9 @@ func _begin_intersection_drag(hit: Dictionary) -> void:
 		elif polygon[next].distance_to(hit["point"]) < 0.0001:
 			vertex_index = next
 		else:
-			polygon.insert(vertex_index, hit["point"])
-		section.polygon = polygon
+			vertex_index = Contour.insert(section,edge_index,hit.point)
+			if vertex_index<0:
+				vertex_index = edge_index if polygon[edge_index].distance_to(hit.point)<.05 else next
 		_drag_intersection["participants"].append({"section": section, "vertex_index": vertex_index})
 
 func _handle_connector_click(position: Vector2) -> void:
@@ -382,12 +582,16 @@ func _fused_intersections(footprint: PCGBuildingFootprint) -> Array:
 		var first: PCGBuildingFootprint = footprint.fused_sections[first_index]
 		for second_index in range(first_index + 1, footprint.fused_sections.size()):
 			var second: PCGBuildingFootprint = footprint.fused_sections[second_index]
-			for first_edge in first.polygon.size():
-				var a := first.polygon[first_edge]
-				var b := first.polygon[(first_edge + 1) % first.polygon.size()]
-				for second_edge in second.polygon.size():
-					var c := second.polygon[second_edge]
-					var d := second.polygon[(second_edge + 1) % second.polygon.size()]
+			var ia := []
+			var ib := []
+			var pa := Contour.sample(first,ia)
+			var pb := Contour.sample(second,ib)
+			for first_edge in pa.size():
+				var a := pa[first_edge]
+				var b := pa[(first_edge+1)%pa.size()]
+				for second_edge in pb.size():
+					var c := pb[second_edge]
+					var d := pb[(second_edge+1)%pb.size()]
 					var hit: Variant = Geometry2D.segment_intersects_segment(a, b, c, d)
 					if hit == null:
 						continue
@@ -399,36 +603,33 @@ func _fused_intersections(footprint: PCGBuildingFootprint) -> Array:
 					result.append({
 						"point": point,
 						"participants": [
-							{"section": first, "edge_index": first_edge},
-							{"section": second, "edge_index": second_edge},
+							{"section": first, "edge_index": ia[first_edge]},
+							{"section": second, "edge_index": ib[second_edge]},
 						],
 					})
 	return result
 
-func _source_vertex_visible(footprint: PCGBuildingFootprint, point: Vector2) -> bool:
-	for intersection in _fused_intersections(footprint):
-		if point.distance_to(intersection["point"]) < 0.001:
+func _source_vertex_visible(footprint: PCGBuildingFootprint,point: Vector2,crossings: Variant = null) -> bool:
+	if crossings==null:
+		crossings = _fused_intersections(footprint)
+	for intersection in crossings:
+		if point.distance_to(intersection.point)<.001:
 			return false
-	var outline := footprint.normalized_polygon()
-	for index in outline.size():
-		var a := outline[index]
-		var b := outline[(index + 1) % outline.size()]
-		if Geometry2D.get_closest_point_to_segment(point, a, b).distance_to(point) < 0.001:
-			return true
-	return false
+	return _on_outline(footprint.normalized_polygon(),point)
 
 func _pick_vertex(position: Vector2) -> Dictionary:
 	for footprint in plan.footprints:
 		if footprint == null:
 			continue
 		if footprint.is_fused():
-			for intersection in _fused_intersections(footprint):
+			var crossings := _fused_intersections(footprint)
+			for intersection in crossings:
 				if world_to_screen(intersection["point"]).distance_to(position) <= 12.0:
 					return {"id": footprint.id, "kind": &"intersection", "index": 0,
 						"point": intersection["point"], "participants": intersection["participants"]}
 			for section in footprint.fused_sections:
 				for index in section.polygon.size():
-					if _source_vertex_visible(footprint, section.polygon[index]) \
+					if _source_vertex_visible(footprint,section.polygon[index],crossings) \
 							and world_to_screen(section.polygon[index]).distance_to(position) <= 10.0:
 						return {"id": footprint.id, "kind": &"source", "section_id": section.id, "index": index}
 		else:
@@ -542,6 +743,7 @@ func _draw() -> void:
 		outline.append(points[0])
 		draw_polyline(outline, Color("f4c66a") if selected else footprint.wall_color.lightened(0.25), 2.5 if selected else 1.5, true)
 		if footprint.is_fused():
+			var crossings := _fused_intersections(footprint)
 			for section in footprint.fused_sections:
 				var section_points := PackedVector2Array()
 				for point in section.normalized_polygon():
@@ -553,17 +755,18 @@ func _draw() -> void:
 				var section_color := Color("8fe0d0") if section.id == selected_section_id else Color("9cb7bd")
 				draw_polyline(section_outline, section_color, 1.5, true)
 				for index in section.polygon.size():
-					if _source_vertex_visible(footprint, section.polygon[index]):
-						draw_circle(section_points[index], 4.5 if section.id == selected_section_id else 3.5, section_color)
-			for intersection in _fused_intersections(footprint):
+					if _source_vertex_visible(footprint,section.polygon[index],crossings):
+						draw_circle(world_to_screen(section.polygon[index]), 4.5 if section.id == selected_section_id else 3.5, section_color)
+			for intersection in crossings:
 				var screen := world_to_screen(intersection["point"])
 				draw_circle(screen, 7.0, Color("ff7967"))
 				draw_circle(screen, 3.5, Color("ffe2c7"))
 		else:
-			for point in points:
-				draw_circle(point, 5.0 if selected else 3.5, Color("ffe29a") if selected else Color("b9d5d8"))
+			for point in footprint.polygon:
+				draw_circle(world_to_screen(point), 5.0 if selected else 3.5, Color("ffe29a") if selected else Color("b9d5d8"))
 	_draw_connectors()
 	_draw_skybridges()
+	_draw_knots()
 
 func _draw_connectors() -> void:
 	var font := get_theme_default_font()

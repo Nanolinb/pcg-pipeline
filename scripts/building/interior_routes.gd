@@ -301,10 +301,34 @@ static func reset(spec: Dictionary, level: int) -> void:
 		if spec.levels.is_empty():
 			spec.erase("levels")
 
+# Editing the first facade changes the local frame. Always re-encode from
+# the initial gestures so a long drag does not accumulate rounding error.
+static func reframe(f: PCGBuildingFootprint,original: Transform2D,design: Dictionary):
+	if f.normalized_polygon().size()<3:
+		return
+	var next := design.duplicate(true)
+	var change := frame(f).affine_inverse()*original
+	if not change.is_equal_approx(Transform2D.IDENTITY):
+		var scopes := [next]
+		scopes.append_array(next.get("levels",{}).values())
+		for scope in scopes:
+			for key in ["walls","halls","stairs"]:
+				if not scope.has(key) or scope[key].is_empty():
+					continue
+				for item in [scope[key]] if key=="stairs" else scope[key]:
+					var coords: Array = item.line if item is Dictionary else item
+					for i in [0,2]:
+						var pt := change*(Vector2(coords[i],coords[i+1])*.001)
+						coords[i] = roundi(pt.x*1000.)
+						coords[i+1] = roundi(pt.y*1000.)
+	f.interior_design = next
+
 # A split changes each local frame. Assign authored lines in world space
 # before the source polygon is replaced, then validate both new rooms.
 static func split(source: PCGBuildingFootprint,first: PackedVector2Array,second: PackedVector2Array) -> Dictionary:
 	var rooms := [source.duplicate(true),source.duplicate(true)]
+	for room in rooms:
+		room.handles = PackedVector2Array()
 	rooms[0].polygon = first
 	rooms[1].polygon = second
 	var spec := source.interior_design

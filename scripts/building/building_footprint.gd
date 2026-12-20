@@ -2,6 +2,8 @@
 class_name PCGBuildingFootprint
 extends Resource
 
+const Contour = preload("res://scripts/building/footprint_curve.gd")
+@export var handles := PackedVector2Array()
 @export var id: StringName = &""
 @export var polygon := PackedVector2Array()
 @export_range(1, 12, 1) var floors: int = 3
@@ -30,7 +32,7 @@ var ground_elevation: float = 0.0
 
 func normalized_polygon() -> PackedVector2Array:
 	var result := PackedVector2Array()
-	for point in polygon:
+	for point in Contour.outline(self):
 		if result.is_empty() or result[-1].distance_squared_to(point) > 0.000001:
 			result.append(point)
 	if result.size() > 1 and result[0].distance_squared_to(result[-1]) <= 0.000001:
@@ -62,6 +64,18 @@ func validation_errors() -> PackedStringArray:
 	var errors := PackedStringArray()
 	if id.is_empty():
 		errors.append("建筑 ID 不能为空。")
+	if not handles.is_empty():
+		if handles.size()!=polygon.size()*2 or is_fused():
+			errors.append("轮廓手柄与原始顶点不匹配。")
+			return errors
+		for offset in handles:
+			if not offset.is_finite():
+				errors.append("轮廓手柄无效。")
+				return errors
+		for i in polygon.size():
+			if polygon[i].distance_to(polygon[i-1])<Contour.MIN_EDGE:
+				errors.append("轮廓节点间距至少 0.05 m。")
+				return errors
 	var normalized := normalized_polygon()
 	if normalized.size() < 3:
 		errors.append("平面轮廓至少需要三个不同顶点。")

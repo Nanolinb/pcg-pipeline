@@ -65,9 +65,10 @@ static func arrange(source: PCGBuildingPlan, sample: PCGBuildingFootprint, road:
 				continue
 			var f := sample.duplicate(true) as PCGBuildingFootprint
 			f.id = "row_%s_%03d" % ["a" if side<0 else "b",i+1]
-			f.polygon = poly
+			var placement := pose*Transform2D(-front.angle(),Vector2.ZERO)
+			PCGBuildingFootprint.Contour.transformed(f,placement)
 			for section in f.fused_sections:
-				section.polygon = pose*(Transform2D(-front.angle(),Vector2.ZERO)*section.polygon)
+				PCGBuildingFootprint.Contour.transformed(section,placement)
 				section.id = String(f.id)+"_"+String(section.id)
 			taken.append_array(Geometry2D.offset_polygon(poly,maxf(.01,gap-.01),Geometry2D.JOIN_ROUND))
 			out.footprints.append(f)

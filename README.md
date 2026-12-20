@@ -6,6 +6,8 @@
 
 macOS 双击 **街区工坊.command** 或运行 `./tools/launch_workbench.sh building`。使用 Godot 4.6.2。左上顶视图直接编辑，Shift 多选相接建筑后融合。上方可打开表面组件、独立 PipeWeaver 和资产需求。图纸与道路草案位于「实验」。
 
+在「主体平面」双击建筑外轮廓加点，选中节点点「贝塞尔手柄」即可拖动两侧青色圆点。参见[操作指南与截图](docs/component_docs/footprint_curve.md)。
+
 选中建筑后，在左上角点「室内」→「＋ 添加三层办公楼示例」，可直接查看 2F 的下层梯洞、上行梯、通道和贴边隔墙。切换到「隔墙」，在墙上或已有洞口点击，可设实墙、空门洞或带门扇。切换楼层或拖线时，主视图同步剖切。示例可撤销。
 
 「室内」→「布局模板」可试铺宿舍、办公室、车间和标准单间，编辑原型、提取楼层或导入线稿。参见[模板操作说明](docs/component_docs/interior_templates.md)和[10 m 示例线稿](reports/plan-workbench/interior-10m.png)。

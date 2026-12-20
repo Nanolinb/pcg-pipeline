@@ -28,6 +28,7 @@
 ### 核心系统
 - [plan_assets.md](plan_assets.md) — 原生方案、资产需求与固定版本回填
 - [district_workbench.md](district_workbench.md) — 街区工坊、道路与图纸、室内路线、资产需求及 AI 提案
+- [footprint_curve.md](footprint_curve.md) — 外轮廓加点、逐点贝塞尔手柄与曲墙生成
 - `building_workbench.md` — 建筑平面工作台
 - `building_generator.md` — 建筑生成器
 - [interior_templates.md](interior_templates.md) — 室内原型、线稿导入、楼层复用、外围复制与裁切

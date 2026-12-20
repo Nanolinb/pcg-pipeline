@@ -222,6 +222,7 @@ func _run() -> void:
 	vertex_press.position = vertex_screen
 	workbench.plan_editor._gui_input(vertex_press)
 	var vertex_motion := InputEventMouseMotion.new()
+	vertex_motion.button_mask = MOUSE_BUTTON_MASK_LEFT
 	vertex_motion.position = vertex_screen + Vector2(24.0, 12.0)
 	vertex_motion.relative = Vector2(24.0, 12.0)
 	workbench.plan_editor._gui_input(vertex_motion)
@@ -391,6 +392,7 @@ func _run() -> void:
 	intersection_press.position = workbench.plan_editor.world_to_screen(intersection_point)
 	workbench.plan_editor._gui_input(intersection_press)
 	var intersection_motion := InputEventMouseMotion.new()
+	intersection_motion.button_mask = MOUSE_BUTTON_MASK_LEFT
 	intersection_motion.position = intersection_press.position + Vector2(3.0, 0.0)
 	intersection_motion.relative = Vector2(3.0, 0.0)
 	workbench.plan_editor._gui_input(intersection_motion)
@@ -422,6 +424,7 @@ func _run() -> void:
 	fused_press.position = fused_screen
 	workbench.plan_editor._gui_input(fused_press)
 	var fused_motion := InputEventMouseMotion.new()
+	fused_motion.button_mask = MOUSE_BUTTON_MASK_LEFT
 	fused_motion.position = fused_screen + Vector2(3.0, 0.0)
 	fused_motion.relative = Vector2(3.0, 0.0)
 	workbench.plan_editor._gui_input(fused_motion)

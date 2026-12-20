@@ -123,6 +123,9 @@ var session: BuildingPlanSession
 var undo_redo: PCGEditCommandHistory
 var _drag_before: Dictionary = {}
 var _vertex_edit_valid := true
+var _vertex_changed := false
+var _anchor_positions := {}
+var _original_routes := {}
 var _bridge_drag_before: Dictionary = {}
 var _last_param_snapshot: Dictionary = {}
 var _skybridge_digest: String = ""
@@ -314,7 +317,7 @@ func _build_ui() -> void:
 	floor_tools._add(floor_row,"撤销",func(): undo_redo.undo())
 	floor_tools._add(floor_row,"重做",func(): undo_redo.redo())
 	floor_tools._add(floor_tools,"＋ 添加三层办公楼示例",floor_tools.example)
-	_add_hint(left_layout, "滚轮缩放 · 拖空白平移 · 吸附 0.25 m")
+	_add_hint(left_layout, "双击边线加点 · 选点可开手柄 · 滚轮缩放")
 	plan_hint = left_layout.get_child(-1)
 	tool_scroll = ScrollContainer.new()
 	tool_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
@@ -324,6 +327,7 @@ func _build_ui() -> void:
 	left.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	left.add_theme_constant_override("separation", 9)
 	tool_scroll.add_child(left)
+	plan_editor.add_outline_tools(left)
 	_button(left, "打开独立细节窗口", _open_detail_window)
 	_button(left, "新增面岛 / 建筑", _add_footprint)
 	_button(left, "循环切分选中面岛", _split_selected)
@@ -462,6 +466,7 @@ func _make_plan_editor() -> PCGBuildingPlanEditor:
 	var editor := PlanEditor.new()
 	editor.footprint_selected.connect(_select_footprint)
 	editor.section_selected.connect(_on_section_selected)
+	editor.outline_selected.connect(_focus_knot)
 	editor.vertex_drag_started.connect(_on_vertex_drag_started)
 	editor.footprint_edited.connect(_on_plan_edited)
 	editor.footprint_move_started.connect(_on_building_move_started)
@@ -544,6 +549,7 @@ func _open_detail_window() -> void:
 		detail_plan_editor.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		workspace.add_child(detail_plan_editor)
 		_install_view_controls(detail_plan_editor)
+		detail_plan_editor.add_outline_tools(content)
 		var sidebar := PanelContainer.new()
 		sidebar.custom_minimum_size.x = 270.0
 		workspace.add_child(sidebar)
@@ -616,6 +622,7 @@ func _open_detail_window() -> void:
 			"轮廓节点编辑：独立面岛或复合建筑来源分区均可拖动顶点。")).size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	detail_plan_editor.set_plan(plan)
 	detail_plan_editor.set_selection(selected_ids, selected_id)
+	detail_plan_editor.focus_knot(plan_editor.outline_focus)
 	detail_plan_editor.set_interaction_mode(plan_editor.interaction_mode)
 	detail_plan_editor.selected_bridge_id = plan_editor.selected_bridge_id
 	detail_plan_editor.selected_node_index = plan_editor.selected_node_index
@@ -1401,6 +1408,11 @@ func _select_footprint(id: StringName, additive: bool = false) -> void:
 	_update_inspector()
 	_update_fusion_button()
 
+func _focus_knot(hit: Dictionary):
+	plan_editor.focus_knot(hit)
+	if detail_plan_editor:
+		detail_plan_editor.focus_knot(hit)
+
 func _on_section_selected(id: StringName) -> void:
 	selected_section_id = id
 	plan_editor.selected_section_id = id
@@ -1521,23 +1533,59 @@ func _on_building_moved(id: StringName, delta: Vector2) -> void:
 
 func _on_building_move_finished(id: StringName) -> void:
 	var after := _footprint_snapshot(plan.get_footprint(id))
-	_register_footprint_action("平移建筑", id, _drag_before, after, &"move_building:%s" % id)
+	if _drag_before.get("polygon")!=after.get("polygon"):
+		_register_footprint_action("平移建筑", id, _drag_before, after, &"move_building:%s" % id)
 	_drag_before = {}
 
 func _on_vertex_drag_started(id: StringName) -> void:
 	_select_footprint(id)
 	_vertex_edit_valid = true
-	_drag_before = _footprint_snapshot(plan.get_footprint(id))
+	_vertex_changed = false
+	var f := plan.get_footprint(id)
+	_anchor_positions.clear()
+	_original_routes.clear()
+	for section in f.fused_sections if f.is_fused() else [f]:
+		if section.interior_design!=InteriorGen.Routes.DEFAULT:
+			_original_routes[section.id] = [InteriorGen.Routes.frame(section),section.interior_design.duplicate(true)]
+	for connector in plan.connectors_for_building(id):
+		_anchor_positions[connector.id] = connector.anchor(f).position
+	_drag_before = _footprint_snapshot(f) if _anchor_positions.is_empty() else _plan_snapshot()
 
 func _on_plan_edited(id: StringName) -> void:
-	var footprint := plan.get_footprint(id)
-	if footprint != null and ((footprint.is_fused() and not _refresh_fused_outline(footprint)) or not footprint.validation_errors().is_empty()):
-		_vertex_edit_valid = false
-		session.restore_footprint(id, _drag_before)
-		_sync_plan()
-		status_label.text = "轮廓、分区连接或室内路线无效，已恢复拖动前状态。"
+	var f := plan.get_footprint(id)
+	if not f or not _vertex_edit_valid:
 		return
-	_rebuild_building(id)
+	_vertex_changed = true
+	for section in f.fused_sections if f.is_fused() else [f]:
+		if _original_routes.has(section.id):
+			var original: Array = _original_routes[section.id]
+			InteriorGen.Routes.reframe(section,original[0],original[1])
+	var valid := (not f.is_fused() or _refresh_fused_outline(f)) and f.validation_errors().is_empty()
+	if valid:
+		# Changing tessellation changes edge indices. Always project the
+		# original anchor, so intermediate mouse positions cannot accumulate drift.
+		for connector in plan.connectors_for_building(id):
+			_apply_connector_position(connector,_anchor_positions[connector.id])
+		valid = _rebuild_building(id)
+	if not valid:
+		_vertex_edit_valid = false
+		if _anchor_positions.is_empty():
+			session.restore_footprint(id,_drag_before)
+		else:
+			session.restore(_drag_before)
+		for view in [plan_editor,detail_plan_editor]:
+			if view:
+				view.cancel_vertex_drag()
+		_sync_plan()
+		status_label.text = "轮廓、分区连接或室内路线无效，已恢复编辑前状态。"
+		return
+	if not _anchor_positions.is_empty():
+		for connector in plan.connectors_for_building(id):
+			_follow_connector_anchor(connector)
+		_sync_skybridges()
+	plan_editor.queue_redraw()
+	if detail_plan_editor:
+		detail_plan_editor.queue_redraw()
 	_update_inspector()
 
 func _refresh_fused_outline(footprint: PCGBuildingFootprint) -> bool:
@@ -1553,14 +1601,19 @@ func _refresh_fused_outline(footprint: PCGBuildingFootprint) -> bool:
 	return footprint.validation_errors().is_empty()
 
 func _on_vertex_drag_finished(id: StringName) -> void:
-	if not _vertex_edit_valid:
-		_vertex_edit_valid = true
-		_drag_before = {}
-		return
-	var after := _footprint_snapshot(plan.get_footprint(id))
-	_register_footprint_action("编辑平面顶点", id, _drag_before, after, &"drag_vertex:%s" % id)
+	if _vertex_edit_valid and _vertex_changed:
+		var section_id := selected_section_id
+		var focus := plan_editor.outline_focus
+		if _anchor_positions.is_empty():
+			_register_footprint_action("编辑建筑轮廓",id,_drag_before,_footprint_snapshot(plan.get_footprint(id)))
+		else:
+			_register_plan_action("编辑建筑轮廓与结合点",_drag_before,_plan_snapshot())
+		_focus_knot(focus)
+		_on_section_selected(section_id)
+		status_label.text = "轮廓已更新 · 双击边线加点，选中节点可开关贝塞尔手柄。"
 	_drag_before = {}
-	status_label.text = "平面已更新；主体、立面和屋顶组件已联动。"
+	_anchor_positions.clear()
+	_vertex_changed = false
 
 func _on_floors_changed(value: float) -> void:
 	_change_parameter("floors", int(value))
@@ -1701,6 +1754,7 @@ func _fuse_selected() -> void:
 	for section in sections:
 		offsets.append(0 if footprint.fused_uniform_floors else top_floors - section.floors)
 	footprint.polygon = FootprintGeometryOps.fuse(footprint.normalized_polygon(), others)
+	footprint.handles = PackedVector2Array()
 	footprint.fused_sections = sections
 	footprint.fused_floor_offsets = offsets
 	footprint.fused_min_floors = 1 if footprint.fused_uniform_floors else top_floors - lowest_floors + 1
@@ -1785,6 +1839,7 @@ func _split_selected() -> void:
 		status_label.text = divided.error
 		return
 	var before := _plan_snapshot()
+	footprint.handles = PackedVector2Array()
 	footprint.polygon = first
 	var addition := footprint.duplicate(true) as PCGBuildingFootprint
 	addition.id = &"%s_b" % footprint.id
@@ -1834,6 +1889,8 @@ func _split_fused_section(footprint: PCGBuildingFootprint) -> void:
 	while plan.get_footprint(addition.id) != null or footprint.fused_sections.any(func(item): return item.id == addition.id):
 		addition.id = &"%s_b%d" % [section.id, suffix]
 		suffix += 1
+	section.handles = PackedVector2Array()
+	addition.handles = PackedVector2Array()
 	section.polygon = first
 	addition.polygon = second
 	section.interior_design = divided.first
@@ -1884,7 +1941,8 @@ func _footprint_snapshot(footprint: PCGBuildingFootprint) -> Dictionary:
 	for section in footprint.fused_sections:
 		sections.append(section.duplicate(true))
 	return {
-		"polygon": footprint.polygon.duplicate(), "floors": footprint.floors,
+		"polygon": footprint.polygon.duplicate(), "handles": footprint.handles.duplicate(),
+		"interior_design": footprint.interior_design.duplicate(true), "floors": footprint.floors,
 		"floor_height": footprint.floor_height, "seed": footprint.seed,
 		"wall_color": footprint.wall_color, "wall_material_id": footprint.wall_material_id,
 		"wall_panel_width": footprint.wall_panel_width,
@@ -1920,6 +1978,7 @@ func _register_plan_action(name: String, before: Dictionary, after: Dictionary, 
 
 # 会话历史应用入口：plan 数据已由 BuildingPlanSession 恢复，这里只做 UI/场景同步。
 func _on_session_apply(command: PCGEditCommand, use_after: bool) -> void:
+	_focus_knot({})
 	match StringName(command.scope.get("op", &"")):
 		&"plan":
 			_update_terrain()
@@ -1979,6 +2038,19 @@ func _input(event: InputEvent) -> void:
 			route_dialog.history_shortcut(event.shift_pressed)
 			get_viewport().set_input_as_handled()
 			return
+		for view in [plan_editor,detail_plan_editor]:
+			if view and view._drag_vertex>=0:
+				var id: StringName = view._drag_id
+				view.cancel_vertex_drag()
+				if _anchor_positions.is_empty():
+					session.restore_footprint(id,_drag_before)
+				else:
+					session.restore(_drag_before)
+				_sync_plan()
+				_focus_knot({})
+				_vertex_changed = false
+				get_viewport().set_input_as_handled()
+				return
 		if floor_tools.visible and floor_tools.dragging:
 			floor_tools.dragging = false
 			plan_editor.queue_redraw()
@@ -2059,7 +2131,10 @@ func _unhandled_input(event: InputEvent) -> void:
 		if event.keycode == KEY_F:
 			_reset_camera()
 		elif event.keycode == KEY_DELETE:
-			_delete_selected()
+			if plan_editor.interaction_mode==PlanEditor.InteractionMode.FOOTPRINT and not floor_tools.visible and not plan_editor.outline_focus.is_empty():
+				plan_editor._edit_knot(true)
+			else:
+				_delete_selected()
 
 func _over_ui(position: Vector2) -> bool:
 	if plan_editor.get_global_rect().has_point(position):

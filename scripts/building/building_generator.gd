@@ -177,6 +177,8 @@ func _build_single(footprint: PCGBuildingFootprint, master_seed: String,
 	var diagnostics := {"rejected": 0}
 	var count := 0
 	for point in polygon:
+		if not PCGBuildingFootprint.Contour.is_corner(footprint,point):
+			continue
 		count += _add_component(components, corner,
 			Transform3D(Basis.IDENTITY, Vector3(point.x, height * 0.5, point.y)),
 			Vector3(1.0, height / corner.size.y, 1.0), footprint.id)
@@ -356,6 +358,9 @@ func _build_single(footprint: PCGBuildingFootprint, master_seed: String,
 	if not layout["errors"].is_empty():
 		root.free()
 		return {"root": null, "errors": layout["errors"]}
+	if not footprint.handles.is_empty():
+		layout.panels = layout.panels.filter(func(panel):
+			return panel.panel_kind!=&"corner" or PCGBuildingFootprint.Contour.is_corner(footprint,panel.center))
 	root.set_meta("derived_panels", layout["panels"])
 	root.set_meta("wall_panel_count", layout["panels"].size())
 	root.set_meta("wall_panel_fused", footprint.wall_panels_fused)

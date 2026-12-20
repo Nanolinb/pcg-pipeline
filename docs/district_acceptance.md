@@ -4,6 +4,15 @@
 
 [独立开发分支](https://github.com/Nanolinb/pcg-pipeline/tree/codex/district-workbench) · [实际窗口截图](https://github.com/Nanolinb/pcg-pipeline/tree/codex/district-workbench/reports/plan-workbench) · [操作指南](https://github.com/Nanolinb/pcg-pipeline/blob/codex/district-workbench/docs/component_docs/district_workbench.md)
 
+## 2026-12-20 · 顶视图外轮廓编辑
+
+[小窗及三维反馈](https://github.com/Nanolinb/pcg-pipeline/blob/codex/district-workbench/reports/plan-workbench/pcg-outline.jpg) · [放大顶视图](https://github.com/Nanolinb/pcg-pipeline/blob/codex/district-workbench/reports/plan-workbench/pcg-outline-detail.jpg)
+
+- 顺逆时针矩形的四条边各试三个插入位置，覆盖首边、闭合边与已有曲线。每个组合在原三次曲线上抽 81 个位置，与拆分后的两段对照，容差 0.1 mm。核对直边插点、默认直线、两侧手柄、删点、逐笔撤销重做、非法拖动回退、存盘读回及旧格式。
+- 实际生成外墙网格并检查弧形顶点与墙角板数量。覆盖放大视图与小窗共享选择、融合内部接缝拒绝加点、来源分区修改和分离、切分转折线及撤销、道路样本旋转、结合点所在边重算、首边改变后通道与逐层门洞的位置。
+- 初次图形测试出现拖动异常，窗口输入复测曾记录 66.5 m 的意外位移。增加左键状态检查，在按下和松开之间主动插入未按键的移动事件，验证节点和建筑不会跟着错误坐标移动。墙板确认按钮曾有一次图形测试失败，单独复测未复现。
+- Godot 4.6.2 冷导入后 20 组无界面测试通过，原有退出资源提示未增加。图形顺序运行轮廓、模板、室内、方案集成、墙板、融合和街区共 7 组通过。另交替复测轮廓和墙板各 3 次全部通过。新轮廓测试无界面 2113 项、图形 2115 项，计数包含曲线逐点断言和截图保存。街区 MCP 通过。
+
 ## 首先检查原工作流
 
 1. 双击「街区工坊.command」。左上直接显示三栋原生建筑面岛和廊桥。拖动一个轮廓顶点，观察三维模型及门窗重排。滚动左栏下方的工具，检查小窗保持在原位置。
