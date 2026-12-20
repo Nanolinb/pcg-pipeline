@@ -17,6 +17,9 @@ var wall_button: Button
 var wall_tools := WallTools.new()
 var program := OptionButton.new()
 var history := []
+var future := []
+var undo_button: Button
+var redo_button: Button
 var focus := Vector2.ZERO
 var zoom := 1.0
 var solution := {}
@@ -45,7 +48,10 @@ func _ready():
 	stairs_button = _button(row,"楼梯  ↗",_mode.bind("stairs"))
 	hall_button = _button(row,"通道  ＋",_mode.bind("halls"))
 	wall_button = _button(row,"隔墙",_mode.bind("walls"))
-	_button(row,"撤回上笔",_undo)
+	undo_button = _button(row,"撤销",_undo)
+	redo_button = _button(row,"重做",_redo)
+	undo_button.tooltip_text = "⌘/Ctrl + Z"
+	redo_button.tooltip_text = "⌘/Ctrl + Shift + Z"
 	_button(row,"恢复自动梯",_auto)
 	_button(row,"清空通道",_clear)
 	_button(row,"清空隔墙",_clear_walls)
@@ -70,6 +76,7 @@ func edit(footprint: PCGBuildingFootprint):
 	section = footprint.duplicate(true)
 	title = "室内布局   /   %s   ·   %d 层   ·   层高 %.2f m" % [section.id,section.floors,section.floor_height]
 	history.clear()
+	future.clear()
 	wall_tools.choose("draw")
 	drawing = false
 	_refresh()
@@ -85,53 +92,79 @@ func _mode(value: String):
 	if section:
 		_refresh()
 
-func _change_use(index: int):
-	_remember()
-	section.interior_design.use = Routes.USES.keys()[index]
-	_refresh()
+# This window edits a private copy. Applying the layout creates one
+# workbench command. No shortcut inside the dialog may undo the parent.
+func _input(event: InputEvent):
+	if visible and event is InputEventKey and event.pressed and not event.echo \
+			and event.keycode==KEY_Z and (event.meta_pressed or event.ctrl_pressed):
+		history_shortcut(event.shift_pressed)
+		set_input_as_handled()
 
-func _remember():
-	history.append(section.interior_design.duplicate(true))
+func history_shortcut(redo: bool):
+	if redo:
+		_redo()
+	else:
+		_undo()
+
+func _change_use(index: int):
+	var spec := section.interior_design.duplicate(true)
+	spec.use = Routes.USES.keys()[index]
+	_apply(spec)
 
 func _undo():
-	if not history.is_empty():
-		section.interior_design = history.pop_back()
+	_restore(history,future)
+
+func _redo():
+	_restore(future,history)
+
+func _restore(source: Array,dest: Array):
+	if drawing:
+		drawing = false
+		canvas.queue_redraw()
+		return
+	if not source.is_empty():
+		dest.append(section.interior_design)
+		section.interior_design = source.pop_back()
 		_refresh()
 
 func _auto():
-	_remember()
-	section.interior_design.stairs = []
-	_refresh()
+	var spec := section.interior_design.duplicate(true)
+	spec.stairs = []
+	_apply(spec)
 
 func _clear():
-	_remember()
-	section.interior_design.halls = []
-	_refresh()
+	var spec := section.interior_design.duplicate(true)
+	spec.halls = []
+	_apply(spec)
 
 func _clear_walls():
-	_remember()
-	section.interior_design.erase("walls")
-	_refresh()
+	var spec := section.interior_design.duplicate(true)
+	spec.erase("walls")
+	_apply(spec)
 
 func _submit():
 	if solution.error=="":
 		submitted.emit(section.id,section.interior_design.duplicate(true))
 
-func _refresh():
+func _refresh(solved := {}):
 	var spec := section.interior_design
 	program.select(Routes.USES.keys().find(spec.use))
-	solution = Routes.solve(section)
+	solution = Routes.solve(section) if solved.is_empty() else solved
 	var auto := "自动" if spec.stairs.is_empty() else "手绘"
-	note.text = "左键拖线，右键撤回   /   %s梯宽 %.2f m   /   通道宽 %.2f m   /   标准层 · 保留单层覆盖" % [auto,Routes.STAIR[spec.use],Routes.AISLE[spec.use]]
+	note.text = "⌘/Ctrl+Z 撤销 · 加 Shift 重做   /   %s梯宽 %.2f m   /   通道宽 %.2f m   /   标准层 · 保留单层覆盖" % [auto,Routes.STAIR[spec.use],Routes.AISLE[spec.use]]
 	status.text = "橙色为上行梯，青色为通道，浅色为隔墙。选隔墙可画墙和设置门洞。"
 	if section.floors==1:
 		status.text = "单层建筑只预留梯线，增加楼层后生成梯段。"
+	if draw_mode=="halls":
+		status.text = "拖动中心线，青色显示完整净宽 · 靠墙自动对齐 · 红色表示越界或过短"
 	if draw_mode=="walls":
 		status.text = wall_tools.HINTS[wall_tools.action]
 	if solution.error!="" or solution.warning!="":
 		status.text = solution.error+solution.warning
 	status.add_theme_color_override("font_color",Color("ffb27b" if solution.error+solution.warning!="" else "78e3cc"))
 	get_ok_button().disabled = solution.error!=""
+	undo_button.disabled = history.is_empty()
+	redo_button.disabled = future.is_empty()
 	canvas.queue_redraw()
 
 func project(p: Vector2) -> Vector2:
@@ -162,12 +195,19 @@ func _draw_map():
 	for i in range(-ceili(canvas.size.y*.5/(pitch*zoom)),ceili(canvas.size.y*.5/(pitch*zoom))+1):
 		var y := canvas.size.y*.5+i*pitch*zoom
 		canvas.draw_line(Vector2(0,y),Vector2(canvas.size.x,y),Color("ffffff13"))
+	if draw_mode=="halls":
+		for skin in Geometry2D.offset_polygon(polygon,-Routes.INSET,Geometry2D.JOIN_MITER):
+			var outline := _map_points(skin)
+			outline.append(outline[0])
+			canvas.draw_polyline(outline,Color("8fa9b7"),1.5,true)
 	pts.append(pts[0])
 	canvas.draw_polyline(pts,Color("aac1d2"),3,true)
 	canvas.draw_string(ThemeDB.fallback_font,Vector2(14,22),"%.0f m / 格" % pitch,HORIZONTAL_ALIGNMENT_LEFT,-1,14,Color("c4d3dd"))
 	paint_routes(canvas,solution,project,section.floor_height)
 	if drawing and draw_mode=="walls":
 		paint_wall_preview(canvas,section,start,end,project)
+	elif drawing and draw_mode=="halls":
+		paint_hall_preview(canvas,section,start,end,project)
 	elif drawing:
 		var col := Color("ffc67b") if draw_mode=="stairs" else Color("72f2e2")
 		canvas.draw_line(project(start),project(end),col,3,true)
@@ -180,7 +220,6 @@ func _drag(event):
 	if not event is InputEventMouseButton:
 		return
 	if event.button_index==MOUSE_BUTTON_RIGHT and event.pressed:
-		drawing = false
 		_undo()
 	if event.button_index!=MOUSE_BUTTON_LEFT:
 		return
@@ -202,18 +241,32 @@ func _drag(event):
 	elif drawing:
 		drawing = false
 		var spec := section.interior_design.duplicate(true)
-		Routes.edit(spec,-1,draw_mode,Routes.encode(section,start,p))
+		var coords := Routes.encode(section,start,p)
+		if draw_mode=="halls":
+			var gesture := Routes.hall_gesture(section,start,p)
+			if not gesture.valid:
+				status.text = Routes.HALL_ERROR
+				status.add_theme_color_override("font_color",Color("ffb27b"))
+				canvas.queue_redraw()
+				return
+			coords = gesture.coords
+		Routes.edit(spec,-1,draw_mode,coords)
 		_apply(spec)
 
 func _apply(spec: Dictionary):
-	_remember()
+	var previous := section.interior_design
 	section.interior_design = spec
-	_refresh()
-	if solution.error!="":
-		var message: String = solution.error
-		_undo()
-		status.text = message
+	var solved := Routes.solve(section)
+	if solved.error!="":
+		section.interior_design = previous
+		_refresh()
+		status.text = solved.error
 		status.add_theme_color_override("font_color",Color("ffb27b"))
+		return
+	if previous!=spec:
+		history.append(previous)
+		future.clear()
+	_refresh(solved)
 
 class WallTools extends HBoxContainer:
 	signal changed
@@ -247,6 +300,31 @@ class WallTools extends HBoxContainer:
 		for value in buttons:
 			buttons[value].set_pressed_no_signal(value==key)
 		changed.emit()
+
+static func paint_hall_preview(view: Control,f,a: Vector2,b: Vector2,project_point: Callable,grid := 0.):
+	var gesture := Routes.hall_gesture(f,a,b,grid)
+	var width: float = Routes.AISLE[f.interior_design.use]
+	var route := Routes.line(f,gesture.coords,width)
+	if route.a.is_equal_approx(route.b):
+		return
+	var path := PackedVector2Array()
+	for corner in route.zone:
+		path.append(project_point.call(corner))
+	var color := Color("74f9d9") if gesture.valid else Color("ff936d")
+	view.draw_colored_polygon(path,Color(color,.32))
+	path.append(path[0])
+	view.draw_polyline(path,color,2,true)
+	var p: Vector2 = project_point.call(route.a)
+	var q: Vector2 = project_point.call(route.b)
+	view.draw_dashed_line(p,q,Color.WHITE,1.5,5.)
+	var caption := "%.2f × %.2f m" % [route.a.distance_to(route.b),width]
+	if gesture.snapped:
+		caption += "  贴墙"
+	var font := view.get_theme_default_font()
+	var span := font.get_string_size(caption,HORIZONTAL_ALIGNMENT_LEFT,-1,13)
+	var pos := ((p+q)*.5+Vector2(-span.x*.5,-6)).clamp(Vector2(7,21),view.size-Vector2(span.x+7,8))
+	view.draw_rect(Rect2(pos-Vector2(4,15),span+Vector2(8,4)),Color("101a24e8"))
+	view.draw_string(font,pos,caption,HORIZONTAL_ALIGNMENT_LEFT,-1,13,color)
 
 static func paint_wall_preview(view: Control,f,a: Vector2,b: Vector2,project_point: Callable):
 	var path := Routes.wall_path(f,a,b)

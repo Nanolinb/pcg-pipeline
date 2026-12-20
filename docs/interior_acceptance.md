@@ -4,6 +4,15 @@
 
 [源代码](https://github.com/Nanolinb/pcg-pipeline/tree/codex/district-workbench) · [逐层剖切截图](https://github.com/Nanolinb/pcg-pipeline/blob/codex/district-workbench/reports/plan-workbench/pcg-floor.jpg) · [室内实拍](https://github.com/Nanolinb/pcg-pipeline/blob/codex/district-workbench/reports/plan-workbench/pcg-inside.jpg) · [侧视截图](https://github.com/Nanolinb/pcg-pipeline/blob/codex/district-workbench/reports/plan-workbench/pcg-section.jpg)
 
+## 2026-12-20 · 通道撤销和贴墙标注
+
+[小窗预览](https://github.com/Nanolinb/pcg-pipeline/blob/codex/district-workbench/reports/plan-workbench/pcg-aisle.jpg) · [标准层弹窗](https://github.com/Nanolinb/pcg-pipeline/blob/codex/district-workbench/reports/plan-workbench/pcg-aisle-dialog.jpg)
+
+- 旧版复现。向标准层弹窗发送 ⌘Z 后通道数量仍为 1。12 × 9 m 的建筑偏移到 (0.06, 0.14) m，按旧网格计算，四边最靠近内壁的可用位置分别留出 26、13、18、21 cm。
+- 新版通过 Godot 窗口注入按键与鼠标事件。覆盖逐层快捷键、撤销清空、拖动中撤销、长按、Ctrl 与 ⌘、重做、无效输入、重开弹窗以及主方案隔离。
+- 四种用途、三个旋转角、四面墙、正反两个方向、自由和网格输入共 192 种组合。验证通道两端及侧边，目标净距 2.5 cm，测试容差 2 mm。另测斜向最近角、凹形越界、短线和旧方案坐标。
+- 室内回归无界面 3797 项、真实窗口 3805 项通过。计数包含逐三角面断言和截图写入。
+
 ## 追加验收 · 隔墙与门
 
 [平面小窗](https://github.com/Nanolinb/pcg-pipeline/blob/codex/district-workbench/reports/plan-workbench/pcg-door-plan.jpg) · [室内实机](https://github.com/Nanolinb/pcg-pipeline/blob/codex/district-workbench/reports/plan-workbench/pcg-door-room.jpg) · [标准层编辑](https://github.com/Nanolinb/pcg-pipeline/blob/codex/district-workbench/reports/plan-workbench/pcg-wall-editor.jpg)

@@ -1966,6 +1966,15 @@ func _input(event: InputEvent) -> void:
 		return
 	if event is InputEventKey and event.pressed and not event.echo \
 			and event.keycode == KEY_Z and (event.ctrl_pressed or event.meta_pressed):
+		if route_dialog.visible:
+			route_dialog.history_shortcut(event.shift_pressed)
+			get_viewport().set_input_as_handled()
+			return
+		if floor_tools.visible and floor_tools.dragging:
+			floor_tools.dragging = false
+			plan_editor.queue_redraw()
+			get_viewport().set_input_as_handled()
+			return
 		if event.shift_pressed:
 			undo_redo.redo()
 		else:

@@ -119,6 +119,8 @@ func run():
 	ui.project_path = "user://interior_test_%d.json" % Time.get_ticks_usec()
 	root.add_child(ui)
 	await process_frame
+	hall_clearances()
+	await dialog_history()
 	await partition_checks()
 	await geometry()
 	await more_checks()
@@ -143,6 +145,31 @@ func run():
 	await pointer(Vector2(9,7),Vector2(3,7))
 	tools._mode("halls")
 	await pointer(Vector2(1,4.5),Vector2(11,4.5))
+	var with_hall := Doc.revision(ui.plan)
+	await shortcut(root)
+	check(tools.layout.halls.is_empty() and tools.level==1,"inline Cmd Z current level")
+	await shortcut(root,true)
+	check(Doc.revision(ui.plan)==with_hall and tools.layout.halls.size()==1,"inline Cmd Shift Z")
+	var press := InputEventMouseButton.new()
+	press.button_index = MOUSE_BUTTON_LEFT
+	press.pressed = true
+	press.position = ui.plan_editor.global_position+ui.plan_editor.world_to_screen(Vector2(.25,5.25))
+	root.push_input(press,true)
+	var drag := InputEventMouseMotion.new()
+	drag.button_mask = MOUSE_BUTTON_MASK_LEFT
+	drag.position = ui.plan_editor.global_position+ui.plan_editor.world_to_screen(Vector2(11.75,5.25))
+	root.push_input(drag,true)
+	await capture("aisle")
+	check(tools.dragging,"preview active")
+	await shortcut(root)
+	press.pressed = false
+	press.position = drag.position
+	root.push_input(press,true)
+	check(not tools.dragging and Doc.revision(ui.plan)==with_hall,"undo cancels unfinished stroke")
+	await pointer(Vector2(.25,5.25),Vector2(11.75,5.25))
+	check(tools.layout.halls.size()==2 and absf(tools.layout.halls[1].a.x-.205)<.002,"inline snapped edge")
+	await shortcut(root)
+	check(Doc.revision(ui.plan)==with_hall,"undo only latest corridor")
 	tools._mode("walls")
 	await pointer(Vector2(1,3.25),Vector2(5,3.25))
 	await pointer(Vector2(6.5,3.25),Vector2(11,3.25))
@@ -388,3 +415,99 @@ func door_checks():
 	ui.undo_redo.undo()
 	ui.undo_redo.undo()
 	check(Doc.revision(ui.plan)==both,"restore open and closed pair")
+
+func shortcut(target: Window,redo := false,ctrl := false,echo := false):
+	var event := InputEventKey.new()
+	event.keycode = KEY_Z
+	event.physical_keycode = KEY_Z
+	event.meta_pressed = not ctrl
+	event.ctrl_pressed = ctrl
+	event.shift_pressed = redo
+	event.pressed = true
+	event.echo = echo
+	target.push_input(event,true)
+	event.pressed = false
+	target.push_input(event,true)
+	await process_frame
+
+func hall_clearances():
+	for use in Routes.AISLE:
+		for angle in [0.,.37,1.16]:
+			var f := sample()
+			f.interior_design.use = use
+			var tf := Transform2D(angle,Vector2(.06,.14))
+			f.polygon = tf*f.polygon
+			var width: float = Routes.AISLE[use]
+			for grid in [0.,.25]:
+				for i in 4:
+					var a := f.polygon[i]
+					var b := f.polygon[(i+1)%4]
+					var axis := (b-a).normalized()
+					var normal := Vector2(-axis.y,axis.x)
+					for reverse in [false,true]:
+						var start := b if reverse else a
+						var end := a if reverse else b
+						var stroke := Routes.hall_gesture(f,start+normal*.15,end+normal*.15,grid)
+						var route := Routes.line(f,stroke.coords,width)
+						var gap: float = (route.a-a).dot(normal)-width*.5-Routes.INSET
+						var context := "%s angle %.2f side %d grid %.2f gap %.4f" % [use,angle,i,grid,gap]
+						check(stroke.valid and stroke.snapped,"fit "+context)
+						check(absf(gap-.025)<.002,"long side "+context)
+						check(absf((route.a-start).dot(axis)*(-1 if reverse else 1)-.205)<.002,"tip "+context)
+						check(absf(route.a.distance_to(route.b)-(a.distance_to(b)-.41))<.003,"both ends "+context)
+	var f := sample()
+	f.interior_design.use = "office"
+	var corner := Routes.hall_gesture(f,Vector2(0,3),Vector2(12,6))
+	var route := Routes.line(f,corner.coords,1.5)
+	check(corner.valid and absf(minf(route.zone[0].x,route.zone[3].x)-.205)<.002,"diagonal nearest corner")
+	check(not Routes.hall_gesture(PCGBuildingPlan.demo().footprints[0],Vector2(-2,-1.5),Vector2(1.8,.6)).valid,"no clipping through concavity")
+	check(not Routes.hall_gesture(f,Vector2(2,3),Vector2(2.2,3)).valid,"reject short stroke")
+	var free := Routes.hall_gesture(f,Vector2(2.07,4.),Vector2(8.1,4.),.25)
+	check(free.valid and not free.snapped and free.coords==[2000,4000,8000,4000],"interior keeps grid")
+	f.interior_design.halls = [[250,4500,11750,4500]]
+	check(Routes.solve(f).halls[0].a.is_equal_approx(Vector2(.25,4.5)),"keep authored setback on reload")
+
+func dialog_history():
+	var editor = ui.route_dialog
+	var source := sample()
+	source.floors = 1
+	source.interior_design.use = "office"
+	var before := Doc.revision(ui.plan)
+	editor.edit(source)
+	editor._mode("halls")
+	await process_frame
+	await process_frame
+	var points := [Vector2(.1,4.5),Vector2(11.9,4.5)]
+	for down in [true,false]:
+		var event := InputEventMouseButton.new()
+		event.button_index = MOUSE_BUTTON_LEFT
+		event.pressed = down
+		event.position = editor.project(points[0] if down else points[1])
+		editor.canvas.gui_input.emit(event)
+	var first: Dictionary = editor.section.interior_design.duplicate(true)
+	check(first.halls.size()==1 and first.halls[0]==[205,4500,11795,4500],"dialog snapped "+str(first))
+	await capture("aisle-dialog")
+	editor._clear()
+	await shortcut(editor)
+	check(editor.section.interior_design==first,"Cmd Z undo clear")
+	await shortcut(editor,false,false,true)
+	check(editor.section.interior_design==first,"ignore repeated Z")
+	await shortcut(editor)
+	await shortcut(editor)
+	check(editor.section.interior_design.halls.is_empty() and Doc.revision(ui.plan)==before,"local history exhausted")
+	editor._apply({"use":"office","halls":[[0,0,10,0]],"stairs":[]})
+	await shortcut(editor,true)
+	check(editor.section.interior_design==first,"redo preserved after rejected gesture")
+	await shortcut(editor,false,true)
+	check(editor.section.interior_design.halls.is_empty(),"Ctrl Z")
+	await shortcut(editor,true,true)
+	check(editor.section.interior_design==first,"Ctrl Shift Z")
+	editor._change_use(0)
+	await shortcut(editor,true)
+	check(editor.section.interior_design.use=="warehouse" and editor.future.is_empty(),"new edit cuts redo branch")
+	check(source.interior_design.halls.is_empty() and Doc.revision(ui.plan)==before,"unsubmitted edits isolated")
+	editor.hide()
+	editor.edit(source)
+	check(editor.future.is_empty() and editor.history.is_empty(),"fresh dialog history")
+	editor.hide()
+	await process_frame

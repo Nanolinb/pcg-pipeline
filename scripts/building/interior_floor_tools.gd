@@ -244,6 +244,8 @@ func _mode(value: String):
 	var label: String = {"stairs":"梯宽 %.2f m · 直跑最短 %.2f m" % [Routes.STAIR[use],.21*ceili(section.floor_height/Routes.MAX_RISE)],
 		"halls":"预留通道 %.2f m · 柱、墙、楼梯避让" % Routes.AISLE[use],"walls":wall_tools.HINTS[wall_tools.action]}[mode]
 	var tip := "青色虚线为空洞，橙色实线为门扇。" if mode=="walls" else "紫色为下层梯洞，拖线只改本层。"
+	if mode=="halls":
+		tip = "靠墙自动对齐 · ⌘/Ctrl+Z 撤销"
 	_message(label+"\n"+(layout.warning if layout.warning!="" else tip),layout.warning!="")
 
 func _use(index: int):
@@ -280,7 +282,9 @@ func _commit(spec: Dictionary):
 
 func handle(event: InputEvent) -> bool:
 	if event is InputEventMouseMotion and dragging:
-		end = view.screen_to_world(event.position).snapped(Vector2.ONE*.25)
+		end = view.screen_to_world(event.position)
+		if mode!="halls":
+			end = end.snapped(Vector2.ONE*.25)
 	elif event is InputEventMouseButton and event.button_index==MOUSE_BUTTON_LEFT:
 		var point := view.screen_to_world(event.position)
 		if mode=="walls" and wall_tools.action!="draw":
@@ -293,14 +297,22 @@ func handle(event: InputEvent) -> bool:
 				else:
 					_commit(spec)
 			return true
-		end = point.snapped(Vector2.ONE*.25)
+		end = point if mode=="halls" else point.snapped(Vector2.ONE*.25)
 		if event.pressed:
 			dragging = true
 			start = end
 		elif dragging:
 			dragging = false
 			var spec := section.interior_design.duplicate(true)
-			Routes.edit(spec,level,mode,Routes.encode(section,start,end))
+			var coords := Routes.encode(section,start,end)
+			if mode=="halls":
+				var gesture := Routes.hall_gesture(section,start,end,.25)
+				if not gesture.valid:
+					_message(Routes.HALL_ERROR,true)
+					view.queue_redraw()
+					return true
+				coords = gesture.coords
+			Routes.edit(spec,level,mode,coords)
 			_commit(spec)
 	else:
 		return false
@@ -321,6 +333,8 @@ func paint():
 	Editor.paint_routes(view,layout,view.world_to_screen,section.floor_height)
 	if dragging and mode=="walls":
 		Editor.paint_wall_preview(view,section,start,end,view.world_to_screen)
+	elif dragging and mode=="halls":
+		Editor.paint_hall_preview(view,section,start,end,view.world_to_screen,.25)
 	elif dragging:
 		var a := view.world_to_screen(start)
 		var b := view.world_to_screen(end)

@@ -9,6 +9,8 @@ const STAIR = {"warehouse":1.5,"workshop":1.4,"office":1.25,"housing":1.1}
 const DEFAULT = {"use":"housing","stairs":[],"halls":[]}
 const MAX_RISE = .18
 const INSET = .18
+const ROUTE_CLEARANCE = .025
+const HALL_ERROR = "通道至少 0.5 m，整条通道须在内墙以内"
 const Factory = preload("res://scripts/building/building_mesh_factory.gd")
 
 static func frame(f) -> Transform2D:
@@ -42,7 +44,7 @@ static func _valid_line(coords: Variant) -> bool:
 static func _fits(f,route: Dictionary,pad: float) -> bool:
 	var zone: PackedVector2Array = _padded(route,pad).zone
 	var outer: PackedVector2Array = f.normalized_polygon()
-	for inner in Geometry2D.offset_polygon(outer,-INSET-.025,Geometry2D.JOIN_MITER):
+	for inner in Geometry2D.offset_polygon(outer,-INSET-ROUTE_CLEARANCE,Geometry2D.JOIN_MITER):
 		if Geometry2D.clip_polygons(zone,inner).is_empty():
 			return true
 	return false
@@ -61,6 +63,78 @@ const LANDING = .48
 const SNAP = .32
 const DOOR_WIDTH = 1.
 const JAMB = .12
+
+# Position new gestures only. Stored lines, split/reload and AI inputs keep
+# their exact coordinates and must pass the same full-width fit check.
+static func hall_gesture(f,a: Vector2,b: Vector2,grid := 0.) -> Dictionary:
+	var width: float = AISLE[f.interior_design.use]
+	var poly: PackedVector2Array = f.normalized_polygon()
+	var p := a.snapped(Vector2.ONE*grid) if grid>0 else a
+	var q := b.snapped(Vector2.ONE*grid) if grid>0 else b
+	var direction := (b-a).normalized()
+	var best := INF
+	var snap_normal := Vector2.ZERO
+	# A parallel drag references the outer edge of the strip, not its axis.
+	# Use the unsnapped gesture to recognize rotated and off-grid facades.
+	for i in poly.size():
+		var corner := poly[i]
+		var edge := poly[(i+1)%poly.size()]-corner
+		var tangent := edge.normalized()
+		if absf(direction.cross(tangent))>.05:
+			continue
+		var inward := Vector2(-tangent.y,tangent.x)
+		var center := (a+b)*.5-corner
+		if center.dot(tangent)<0 or center.dot(tangent)>edge.length():
+			continue
+		var distance := center.dot(inward)
+		var target := INSET+ROUTE_CLEARANCE+width*.5
+		if distance < -SNAP or distance > target+SNAP or absf(distance-target)>=best:
+			continue
+		best = absf(distance-target)
+		p = a+inward*(target-(a-corner).dot(inward))
+		q = b+inward*(target-(b-corner).dot(inward))
+		snap_normal = inward
+	var original := encode(f,p,q)
+	if a.distance_to(b)<.49999 or p.is_equal_approx(q):
+		return {"coords":original,"snapped":false,"valid":false}
+	var axis := (q-p).normalized()
+	for rounding in [0.,.001]:
+		# A 1 mm inward retry handles quantization at rotated walls.
+		var start := _hall_tip(poly,p+snap_normal*rounding,axis,width,rounding)
+		var end := _hall_tip(poly,q+snap_normal*rounding,-axis,width,rounding)
+		var coords := encode(f,start,end)
+		var route := line(f,coords,width)
+		if (route.b-route.a).dot(axis)>=.49999 and _fits(f,route,0):
+			return {"coords":coords,"snapped":snap_normal!=Vector2.ZERO or coords!=original,"valid":true}
+	return {"coords":original,"snapped":false,"valid":false}
+
+static func _hall_tip(poly: PackedVector2Array,tip: Vector2,axis: Vector2,width: float,rounding: float) -> Vector2:
+	var best := INF
+	var result := tip
+	for i in poly.size():
+		var corner := poly[i]
+		var edge := poly[(i+1)%poly.size()]-corner
+		var tangent := edge.normalized()
+		var normal := Vector2(-tangent.y,tangent.x)
+		var approach := normal.dot(axis)
+		if approach<.25:
+			continue
+		# At an oblique wall the nearer of the two end corners limits travel.
+		var projected := absf(axis.dot(tangent))*width*.5
+		var offset := (tip-corner).dot(normal)
+		var gap := offset-(INSET+ROUTE_CLEARANCE+projected)
+		if offset < -SNAP or gap>SNAP or absf(gap)>=best:
+			continue
+		var shift := (rounding-gap)/approach
+		if absf(shift)>width+.5:
+			continue
+		var candidate := tip+axis*shift
+		var along := (candidate-corner).dot(tangent)
+		if along<0 or along>edge.length():
+			continue
+		result = candidate
+		best = absf(gap)
+	return result
 
 static func _strip(a: Vector2,b: Vector2,width: float) -> PackedVector2Array:
 	var axis := (b-a).normalized()
@@ -355,7 +429,7 @@ static func _solve_floor(f,spec: Dictionary,incoming: Dictionary,up: bool) -> Di
 					return _empty("通道坐标错误")
 				route = line(f,coords,AISLE[spec.use])
 				if route.a.distance_to(route.b)<.5 or not _fits(f,route,0):
-					return _empty("通道需至少 0.5 m，且完整落在内墙以内")
+					return _empty(HALL_ERROR)
 			if wall and not _free(route,out.halls):
 				return _empty("隔墙不能截断通道")
 			if not incoming.is_empty() and not _free(route,[_padded(incoming,LANDING if wall else 0.)]):
