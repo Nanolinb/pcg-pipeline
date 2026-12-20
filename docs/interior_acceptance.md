@@ -4,6 +4,15 @@
 
 [源代码](https://github.com/Nanolinb/pcg-pipeline/tree/codex/district-workbench) · [逐层剖切截图](https://github.com/Nanolinb/pcg-pipeline/blob/codex/district-workbench/reports/plan-workbench/pcg-floor.jpg) · [室内实拍](https://github.com/Nanolinb/pcg-pipeline/blob/codex/district-workbench/reports/plan-workbench/pcg-inside.jpg) · [侧视截图](https://github.com/Nanolinb/pcg-pipeline/blob/codex/district-workbench/reports/plan-workbench/pcg-section.jpg)
 
+## 2026-12-20 · 室内布局模板
+
+[原型编辑](https://github.com/Nanolinb/pcg-pipeline/blob/codex/district-workbench/reports/plan-workbench/pcg-template-editor.jpg) · [试铺预览](https://github.com/Nanolinb/pcg-pipeline/blob/codex/district-workbench/reports/plan-workbench/pcg-templates.jpg) · [应用后剖切](https://github.com/Nanolinb/pcg-pipeline/blob/codex/district-workbench/reports/plan-workbench/pcg-template-floor.jpg)
+
+- 在同一建筑上同时设置凹口和斜边。4 种原型 × 4 个方向 × 3 个建筑旋转角，共 48 种组合。检查核心门洞数量、外围裁切和所有墙体轮廓。另取 4 套旋转建筑实际生成三层模型，检查隔墙、门扇碰撞的三角面顶点都在外轮廓内。
+- 验证过小拒绝、手动定位越界、自动旋转、整图宽度换算、缺口开门、通道拼接、梯线、顶层、保留逐层覆盖、复制数量上限、文件往返与非法字段。窗口测试覆盖框选房间、擦除、撤销、重复命名保护、导入、应用、主方案撤销重做、删除临时模板后重开保存的地图。
+- Godot 4.6.2 冷导入的 19 组门禁通过。运行 scripts/tests/run_interior_templates_test.gd，无界面 15333 项、图形 15337 项通过，包含逐碰撞顶点断言、窗口尺寸和截图保存。室内原有测试无界面 3797 项、图形 3805 项通过。图形另测方案集成、墙板、融合、街区，街区 MCP 通过。原有退出资源提示与上次相同。
+- 线稿测试使用干净的正交线条。手绘图、复杂标注图和任意形状的全楼寻路未验收。裁切后可能舍弃门洞，外围残间需通过小窗人工检查。
+
 ## 2026-12-20 · 通道撤销和贴墙标注
 
 [小窗预览](https://github.com/Nanolinb/pcg-pipeline/blob/codex/district-workbench/reports/plan-workbench/pcg-aisle.jpg) · [标准层弹窗](https://github.com/Nanolinb/pcg-pipeline/blob/codex/district-workbench/reports/plan-workbench/pcg-aisle-dialog.jpg)

@@ -30,6 +30,7 @@
 - [district_workbench.md](district_workbench.md) — 街区工坊、道路与图纸、室内路线、资产需求及 AI 提案
 - `building_workbench.md` — 建筑平面工作台
 - `building_generator.md` — 建筑生成器
+- [interior_templates.md](interior_templates.md) — 室内原型、线稿导入、楼层复用、外围复制与裁切
 - `building_interior_generator.md` — 复合建筑内部结构生成器
 - `skybridge_system.md` — 廊桥连接系统
 - `pipeweaver.md` — PipeWeaver 管道工具

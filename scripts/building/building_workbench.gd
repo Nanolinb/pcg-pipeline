@@ -96,6 +96,7 @@ var floor_tools := preload("res://scripts/building/interior_floor_tools.gd").new
 var floor_tab: Button
 var plan_hint: Label
 var interior_button: Button
+var template_dialog := preload("res://scripts/building/interior_template_editor.gd").new()
 var route_dialog := preload("res://scripts/building/interior_editor.gd").new()
 var _interior_preview_id: StringName = &""
 var _interior_camera_backup: Dictionary = {}
@@ -309,6 +310,7 @@ func _build_ui() -> void:
 	var floor_row := HBoxContainer.new()
 	floor_tools.add_child(floor_row)
 	floor_tools._add(floor_row,"编辑标准层",_edit_routes)
+	floor_tools._add(floor_row,"布局模板",_templates)
 	floor_tools._add(floor_row,"撤销",func(): undo_redo.undo())
 	floor_tools._add(floor_row,"重做",func(): undo_redo.redo())
 	floor_tools._add(floor_tools,"＋ 添加三层办公楼示例",floor_tools.example)
@@ -333,6 +335,9 @@ func _build_ui() -> void:
 	left.add_child(fusion_mode_option)
 	interior_button = _button(left, "内部结构生成 / 侧视查看", _toggle_interior_preview)
 	interior_button.disabled = true
+	add_child(template_dialog)
+	template_dialog.submitted.connect(_submit_routes)
+	_button(left,"室内布局模板 / 导入平面图",_templates)
 	add_child(route_dialog)
 	route_dialog.submitted.connect(_submit_routes)
 	_button(left,"编辑标准层 / 楼梯、通道与隔墙",_edit_routes)
@@ -1966,6 +1971,10 @@ func _input(event: InputEvent) -> void:
 		return
 	if event is InputEventKey and event.pressed and not event.echo \
 			and event.keycode == KEY_Z and (event.ctrl_pressed or event.meta_pressed):
+		if template_dialog.visible:
+			if template_dialog.editor.visible:
+				template_dialog.editor.history_shortcut(event.shift_pressed)
+			return
 		if route_dialog.visible:
 			route_dialog.history_shortcut(event.shift_pressed)
 			get_viewport().set_input_as_handled()
@@ -2160,6 +2169,9 @@ func _route_target() -> PCGBuildingFootprint:
 				return section
 		return null
 	return target
+
+func _templates():
+	template_dialog.open(_route_target(),floor_tools.level if floor_tools.visible else -1)
 
 func _edit_routes():
 	var target := _route_target()
