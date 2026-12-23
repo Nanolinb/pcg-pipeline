@@ -9,6 +9,7 @@ var ui
 var revision := ""
 var result := {}
 var import_mode := OptionButton.new()
+var policy := OptionButton.new()
 var sample := OptionButton.new()
 var preview := Control.new()
 var notice := Label.new()
@@ -72,14 +73,19 @@ func open(editor):
 	sidebar.add_child(filename)
 	region.setup(self)
 	issues.custom_minimum_size.y = 94
-	for t in ["追加到当前方案","替换当前方案"]:
+	for t in ["追加到当前方案","替换当前方案","增量更新 · 保护手改"]:
 		import_mode.add_item(t)
 	sidebar.add_child(import_mode)
 	import_mode.item_selected.connect(func(_i): refresh())
 	for t in ["住宅街区","办公街区","工业车间","仓储区"]:
 		sample.add_item("缺失参数按 · "+t+" 补全")
 	sidebar.add_child(sample)
-	sample.item_selected.connect(func(_i): refresh())
+	sample.item_selected.connect(func(_i): grow(false))
+	for title_text in ["建议后逐栋确认","仅指定生长区","自动补全未知区"]:
+		policy.add_item(title_text)
+	policy.select(clampi(ui.plan.map_data.get("policy",0),0,2))
+	sidebar.add_child(policy)
+	policy.item_selected.connect(func(_i): grow(false))
 	notice.add_theme_color_override("font_color",Color("8ee9d0"))
 	notice.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	sidebar.add_child(notice)
@@ -125,7 +131,9 @@ func load_data(data,tag:String,from_photo:=false):
 	filename.text = tag
 	var issue := src.parse(data,ui.plan.map_data.get("origin",[]),tag)
 	region.reset(data)
+	src.populate(ui.plan,sample.selected,policy.selected,false)
 	for row in src.rows:
+		if row.get("estimate",false): continue
 		row.label = str(row.props.get("name",row.key)).left(18)
 	fit()
 	if issue!="":
@@ -134,6 +142,10 @@ func load_data(data,tag:String,from_photo:=false):
 		issues.text = ""
 		get_ok_button().disabled = true
 		return
+	refresh()
+
+func grow(manual:bool):
+	src.populate(ui.plan,sample.selected,policy.selected,manual)
 	refresh()
 
 func fit():
@@ -159,15 +171,16 @@ func select_all(value:bool):
 	refresh()
 
 func refresh():
-	result = src.prepare(ui.plan,import_mode.selected==0,sample.selected)
-	notice.text = "本次导入 %d 栋   ·   待核对 %d\n确认后共 %d 栋" % [result.added,result.issues.size(),result.plan.footprints.size()]
+	result = src.prepare(ui.plan,import_mode.selected!=1,sample.selected,import_mode.selected==2)
+	result.plan.map_data.policy = policy.selected
+	notice.text = "新增 %d · 更新 %d · 提示 %d\n确认后共 %d 栋" % [result.added,result.updated,result.issues.size(),result.plan.footprints.size()]
 	issues.text = "点击建筑选取或排除，滚轮缩放，右键平移。连续圈选可合并，Shift 排除。\n\n"+"\n".join(result.issues)
-	get_ok_button().disabled = result.added==0
+	get_ok_button().disabled = result.added+result.updated==0
 	preview.queue_redraw()
 	overlay.queue_redraw()
 
 func apply():
-	if result.is_empty() or not result.added:
+	if result.is_empty() or result.added+result.updated==0:
 		return
 	if Doc.revision(ui.plan)!=revision:
 		notice.text = "方案已变化，请重新打开导入预览"
@@ -201,6 +214,8 @@ func _draw_map(canvas:Control):
 		var f = src.footprint(row,sample.selected)
 		var valid:bool = f!=null and f.validation_errors().is_empty()
 		var tone := Color("6adeca") if row.selected else Color("71818c")
+		if row.get("estimate",false):
+			tone = Color("ffbb69") if row.selected else Color("b09163")
 		if not valid:
 			tone = Color("ffb070")
 		canvas.draw_colored_polygon(poly,Color(tone,.37 if row.selected else .1))

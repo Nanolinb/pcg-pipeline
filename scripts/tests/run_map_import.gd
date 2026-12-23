@@ -92,6 +92,28 @@ func run():
 	var src := Source.new()
 	check(src.parse(data)=="","parse")
 	check(src.prepare(ui.plan,true,0).added==0,"duplicate")
+	var copy = loaded.plan
+	copy.footprints[1].floor_height = 3.75
+	var updated = data.duplicate(true)
+	updated.features[1].properties["building:levels"] = 6
+	updated.features[1].properties.floor_height = 3.6
+	updated.features.reverse()
+	src.parse(updated)
+	var diff = src.prepare(copy,true,0,true)
+	check(diff.updated==1 and diff.plan.footprints[1].floors==6 and diff.plan.footprints[1].floor_height==3.75,"three way merge")
+	check(src.prepare(diff.plan,true,0,true).updated==0,"repeat")
+	copy.map_data.sources[String(copy.footprints[1].id)].locks = ["floors"]
+	check(src.prepare(copy,true,0,true).updated==0,"lock")
+	copy.footprints.remove_at(1)
+	check(src.prepare(copy,true,0,true).added==0,"preserve deletion")
+	src.zones = [PackedVector2Array([Vector2(50,0),Vector2(110,0),Vector2(110,42),Vector2(50,42)])]
+	src.excluded = [PackedVector2Array([Vector2(50,0),Vector2(77,0),Vector2(77,42),Vector2(50,42)])]
+	src.populate(copy,0,0,false)
+	check(src.rows.size()>4 and not src.rows[-1].selected,"suggest")
+	src.populate(copy,0,1,false)
+	check(src.rows.size()==4,"grow only when marked")
+	src.populate(copy,0,2,false)
+	check(src.rows.size()>4 and src.rows.slice(4).all(func(r):return r.selected and r.poly[0].x>=80),"reserved")
 	var hole = data.features[1].duplicate(true)
 	hole.id = "court"
 	hole.geometry.coordinates.append([[12,-11],[17,-11],[17,-5],[12,-5],[12,-11]])

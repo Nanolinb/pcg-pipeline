@@ -327,7 +327,8 @@ func _build_ui() -> void:
 	left.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	left.add_theme_constant_override("separation", 9)
 	tool_scroll.add_child(left)
-	_button(left,"导入地图  ·  GeoJSON",_map_import)
+	_button(left,"导入地图  ·  图片 / 坐标 / GeoJSON",_map_import)
+	_button(left,"地图属性保护",func(): preload("res://scripts/map_import/map_source.gd").locks_dialog(self))
 	plan_editor.add_outline_tools(left)
 	_button(left, "打开独立细节窗口", _open_detail_window)
 	_button(left, "新增面岛 / 建筑", _add_footprint)

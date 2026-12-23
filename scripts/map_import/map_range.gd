@@ -10,7 +10,7 @@ var areas := []
 
 func setup(host):
 	panel = host
-	for text in ["逐栋选择","矩形框选","多边形 · 双击结束","连续点选道路街区","裁切到矩形"]:
+	for text in ["逐栋选择","矩形框选","多边形 · 双击结束","连续点选道路街区","裁切到矩形","画出生长区","画出禁建区"]:
 		tool.add_item(text)
 	panel.sidebar.add_child(tool)
 	tool.item_selected.connect(func(_index): clear_trace())
@@ -93,12 +93,21 @@ func input(event) -> bool:
 		return marking
 	if event.button_index!=MOUSE_BUTTON_LEFT:
 		return false
-	if tool.selected in [1,4]:
+	if tool.selected in [1,4,5,6]:
 		if event.pressed:
 			start = point
 			marking = true
 		elif marking:
-			apply_region(rect(point),event.shift_pressed,tool.selected==4)
+			if tool.selected>=5:
+				var shape := rect(point)
+				if tool.selected==5:
+					panel.src.zones.append(shape)
+				else:
+					panel.src.excluded.append(shape)
+				areas.append([shape,tool.selected==6])
+				panel.grow(true)
+			else:
+				apply_region(rect(point),event.shift_pressed,tool.selected==4)
 			clear_trace()
 	elif event.pressed and tool.selected==2:
 		if trace.is_empty() or point.distance_to(trace[-1])>.01:

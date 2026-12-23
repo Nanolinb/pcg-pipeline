@@ -6,6 +6,8 @@ const USES := ["housing","office","workshop","warehouse"]
 const DEFAULTS := [[3,2.8],[4,3.2],[1,4.5],[1,4.8]]
 var origin := []
 var rows := []
+var zones := []
+var excluded := []
 var pending := []
 var errors := PackedStringArray()
 var source := ""
@@ -21,9 +23,11 @@ static func valid_state(d: Dictionary) -> bool:
 		return false
 	if not d.get("origin") is Array or (not d.origin.is_empty() and not pair(d.origin)):
 		return false
+	if not (d.get("policy",0) == 0 or d.policy == 1 or d.policy == 2):
+		return false
 	for key in d.sources:
 		var record = d.sources[key]
-		if not record is Dictionary or not record.get("key") is String or not record.get("baseline") is Dictionary:
+		if not record is Dictionary or not record.get("key") is String or not record.get("baseline") is Dictionary or not record.get("locks",[]) is Array:
 			return false
 	return true
 
@@ -34,6 +38,8 @@ func project(p: Array) -> Vector2:
 
 func parse(data, prior := [], tag := "") -> String:
 	rows.clear()
+	zones.clear()
+	excluded.clear()
 	errors.clear()
 	pending.clear()
 	source = tag
@@ -68,7 +74,7 @@ func parse(data, prior := [], tag := "") -> String:
 				origin = anchor
 				errors.append("%s · %s" % [key,issue])
 				pending.append({"key":key,"geometry":rings,"properties":props,"reason":issue,"source":tag})
-	if rows.is_empty() and pending.is_empty():
+	if rows.is_empty() and pending.is_empty() and zones.is_empty():
 		return "未找到建筑多边形"
 	return ""
 
@@ -106,6 +112,13 @@ func _polygon(rings,key:String,props:Dictionary,seen:Dictionary) -> String:
 	if polys.size()>2:
 		origin = prior
 		return "多内院，保留原始环待处理"
+	if props.has("pcg_zone"):
+		if props.pcg_zone=="unknown":
+			zones.append(polys[0])
+			excluded.append_array(polys.slice(1))
+		else:
+			excluded.append(polys[0])
+		return ""
 	seen[key] = true
 	rows.append({"key":key,"rings":rings,"props":props,"poly":polys[0],"holes":polys.slice(1),"selected":true})
 	return ""
@@ -140,7 +153,7 @@ func footprint(row:Dictionary, sample:int):
 		return null
 	return f
 
-func prepare(plan:PCGBuildingPlan, append:bool, sample:int) -> Dictionary:
+func prepare(plan:PCGBuildingPlan, append:bool, sample:int, update:=false) -> Dictionary:
 	var next := plan.duplicate(true) as PCGBuildingPlan if append else PCGBuildingPlan.new()
 	if next.map_data.is_empty():
 		next.map_data = {"version":1,"origin":origin,"pending":[],"sources":{}}
@@ -152,6 +165,8 @@ func prepare(plan:PCGBuildingPlan, append:bool, sample:int) -> Dictionary:
 		if not item in d.pending:
 			d.pending.append(item)
 	var added := 0
+	var updated := 0
+	var barriers := constraints(next)
 	for row in rows:
 		if not row.selected:
 			continue
@@ -162,11 +177,161 @@ func prepare(plan:PCGBuildingPlan, append:bool, sample:int) -> Dictionary:
 			if not draft in d.pending:
 				d.pending.append(draft)
 			continue
-		if next.get_footprint(f.id) or d.sources.has(String(f.id)):
+		var current = next.get_footprint(f.id)
+		if update and current and d.sources.has(String(f.id)):
+			if Geometry2D.intersect_polygons(current.normalized_polygon(),f.normalized_polygon()).is_empty():
+				issues.append(row.key+" · 同名但位置不同，请核对")
+				continue
+			if merge_row(next,current,f,row,d.sources[String(f.id)],issues,barriers):
+				updated += 1
+			continue
+		if update and not current:
+			var matches := []
+			for existing in next.footprints:
+				var parts := Geometry2D.intersect_polygons(existing.normalized_polygon(),f.normalized_polygon())
+				if not parts.is_empty():
+					matches.append(existing)
+			if not matches.is_empty():
+				issues.append(row.key+" · 编号变化或占地重叠，请核对")
+				continue
+		if current or d.sources.has(String(f.id)):
 			issues.append(row.key+" · 已有来源，跳过")
 			continue
 		d.sources[String(f.id)] = {"key":row.key,"source":source,"properties":row.props,"geometry":row.rings,
-			"baseline":{"floors":f.floors,"floor_height":f.floor_height,"use":f.interior_design.use,"polygon":PCGEditCommand.normalize_value(Array(f.polygon))}}
+			"baseline":values(f),"sample":USES[sample],"version":1}
 		next.footprints.append(f)
 		added += 1
-	return {"plan":next,"issues":issues,"added":added}
+	return {"plan":next,"issues":issues,"added":added,"updated":updated}
+
+static func values(f) -> Dictionary:
+	return {"floors":f.floors,"floor_height":f.floor_height,"use":f.interior_design.use,
+		"polygon":PCGEditCommand.normalize_value(Array(f.polygon))}
+
+static func same(a,b) -> bool:
+	if (a is int or a is float) and (b is int or b is float):
+		return is_equal_approx(float(a),float(b))
+	return JSON.stringify(a)==JSON.stringify(b)
+
+static func merge_row(plan,current,incoming,row,record,issues,barriers) -> bool:
+	var before := values(current)
+	var new := values(incoming)
+	var changed := []
+	var locks = record.get("locks",[])
+	var p:Dictionary = row.props
+	var has_height := p.has("height") or p.has("eave_height")
+	var provided := {"floors":p.has("num_floors") or p.has("levels") or p.has("building:levels"),
+		"floor_height":p.has("floor_height") or has_height,"use":USES.has(p.get("use",p.get("building",""))),"polygon":true}
+	var linked:bool = not plan.connectors_for_building(current.id).is_empty()
+	for slot in plan.bindings:
+		if String(current.id) in String(slot):
+			linked = true
+	var candidate = current.duplicate(true)
+	for key in new:
+		if not provided[key] or same(before[key],new[key]):
+			continue
+		var protect:bool = current.is_fused() or incoming.is_fused() or key in locks or not same(before[key],record.baseline.get(key))
+		if key=="polygon" and (not current.handles.is_empty() or current.interior_design!=preload("res://scripts/building/interior_routes.gd").DEFAULT):
+			protect = true
+		if key=="polygon":
+			for block in barriers:
+				if not Geometry2D.intersect_polygons(block,incoming.normalized_polygon()).is_empty():
+					protect = true
+			for other in plan.footprints:
+				if other!=current and not Geometry2D.intersect_polygons(other.normalized_polygon(),incoming.normalized_polygon()).is_empty():
+					protect = true
+		if protect or (linked and key!="use"):
+			issues.append(row.key+" · 保留手改、锁定或关联属性 "+key)
+			continue
+		match key:
+			"use": candidate.interior_design.use = new.use
+			"polygon": candidate.polygon = incoming.polygon
+			_: candidate.set(key,new[key])
+		changed.append(key)
+	if changed.is_empty():
+		return false
+	if not candidate.validation_errors().is_empty() or (has_height and absf(candidate.height()-incoming.height())>.05):
+		issues.append(row.key+" · 与已有楼层冲突，保留原方案")
+		return false
+	plan.footprints[plan.footprints.find(current)] = candidate
+	for key in changed:
+		record.baseline[key] = new[key]
+	record.properties = row.props
+	record.geometry = row.rings
+	issues.append(row.key+" · 更新 "+", ".join(changed))
+	return true
+
+func constraints(plan) -> Array:
+	var barriers := excluded.duplicate()
+	var road:Dictionary = plan.site.get("road",{})
+	if not road.is_empty() and road.kind!="plan":
+		const site = preload("res://scripts/district/site.gd")
+		for i in site.STEPS:
+			var t := float(i)/site.STEPS
+			var end := float(i+1)/site.STEPS
+			var w:float = road.width*.5+float(plan.site.get("setback",2))
+			barriers.append(PackedVector2Array([site.point(road,t,w),site.point(road,t,-w),site.point(road,end,-w),site.point(road,end,w)]))
+	return barriers
+
+func populate(plan,kind:int,policy:int,manual:bool):
+	rows = rows.filter(func(r):return not r.get("estimate",false))
+	if policy==1 and not manual:
+		return
+	var occupied := constraints(plan)
+	for f in plan.footprints:
+		occupied.append(f.normalized_polygon())
+	for row in rows:
+		occupied.append(row.poly)
+	var spacing := 3.
+	for region in zones:
+		var envelope := preload("res://scripts/building/footprint_geometry_ops.gd").polygon_bounds(region)
+		var dim:Vector2 = [Vector2(10,9),Vector2(14,12),Vector2(20,12),Vector2(18,14)][kind]
+		var count := 0
+		var y := envelope.position.y+spacing
+		while y+dim.y<=envelope.end.y and count<400:
+			var x := envelope.position.x+spacing
+			while x+dim.x<=envelope.end.x and count<400:
+				var rect := Rect2(Vector2(x,y),dim)
+				count += 1
+				x += dim.x+spacing
+				var poly := PackedVector2Array([rect.position,Vector2(rect.end.x,y),rect.end,Vector2(rect.position.x,rect.end.y)])
+				if not Geometry2D.clip_polygons(poly,region).is_empty():
+					continue
+				var safe := true
+				var keep := Geometry2D.offset_polygon(poly,spacing-.01,Geometry2D.JOIN_MITER)[0]
+				for other in occupied:
+					if not Geometry2D.intersect_polygons(keep,other).is_empty():
+						safe = false
+						break
+				if safe:
+					occupied.append(poly)
+					var key := "fill_"+str(rect).sha256_text().left(14)
+					rows.append({"key":key,"poly":poly,"holes":[],"props":{"use":USES[kind],"estimated":true},"rings":[],"estimate":true,"selected":policy!=0,"label":"推测"})
+			y += dim.y+spacing
+
+static func locks_dialog(ui):
+	var id := String(ui.selected_id)
+	if not ui.plan.map_data.get("sources",{}).has(id):
+		ui.status_label.text = "请选择地图导入的建筑"
+		return
+	var next = ui.plan.duplicate(true)
+	var entry = next.map_data.sources[id]
+	var dlg := ConfirmationDialog.new()
+	dlg.title = "增量更新 · 保留选中属性"
+	var stack := VBoxContainer.new()
+	dlg.add_child(stack)
+	for pair in [["floors","楼层数"],["floor_height","层高"],["polygon","外轮廓"],["use","用途"]]:
+		var b := CheckBox.new()
+		b.name = pair[0]
+		b.text = pair[1]
+		b.button_pressed = pair[0] in entry.get("locks",[])
+		stack.add_child(b)
+	dlg.confirmed.connect(func():
+		entry.locks = []
+		for b in stack.get_children():
+			if b.button_pressed:
+				entry.locks.append(String(b.name))
+		ui._replace_plan(next,"保护地图属性"))
+	ui.add_child(dlg)
+	dlg.visibility_changed.connect(func():
+		if not dlg.visible: dlg.queue_free())
+	dlg.popup_centered(Vector2i(345,240))
