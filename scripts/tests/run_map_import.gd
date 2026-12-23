@@ -149,6 +149,51 @@ func run():
 	check(is_equal_approx(steps.get_meta("from_elevation"),2.6) and is_equal_approx(steps.get_meta("to_elevation"),4.8),"target floor")
 	check(steps.get_child_count()>0 and not generator.shared_passages(a,[a,b]).is_empty(),"collision and wall opening")
 	built.root.free()
+	const Roof = preload("res://scripts/building/roof.gd")
+	var factory := PCGBuildingGenerator.new()
+	for form in Roof.TYPES:
+		a.roof = {"type":form,"angle":25.,"rise":3.}
+		var model := factory.build_building(a,"test",ui.catalog)
+		check(model.errors.is_empty(),form+" generation")
+		if model.root:
+			var roof = model.root.get_node_or_null("RoofSurface")
+			if form=="flat":
+				check(not roof,"flat uses old cap")
+			else:
+				check(roof and roof.get_meta("roof_area")>=143.99,form+" area")
+				check(model.root.has_node("RoofCollision") and model.root.get_node("RoofCollision").get_child(0).shape.backface_collision,form+" collision")
+				check(roof.mesh.get_aabb().end.y<=a.height()+3.001,form+" bounded")
+			model.root.free()
+	a.floor_height = 3
+	a.floors = 5
+	check(a.height()+Roof.rise(a.roof)==18,"18 m")
+	a.roof.rise = 4.
+	check(a.height()+Roof.rise(a.roof)==19,"19 m")
+	a.roof.total = 18
+	check(not a.validation_errors().is_empty(),"total locked")
+	var hangar = ui.plan.footprints[0]
+	check(Roof.zones(hangar.normalized_polygon(),{"type":"arch"}).size()==2,"L split")
+	for wing in court.fused_sections:
+		wing.roof = {"type":"arch"}
+	check(not Roof.combined(court),"no courtyard cap")
+	ui.selected_id = hangar.id
+	var dlg = preload("res://scripts/building/roof_editor.gd").new()
+	dlg.edit(ui)
+	dlg.choices[5].pressed.emit()
+	dlg.fields.rise.value = 4.
+	await process_frame
+	if DisplayServer.get_name()!="headless":
+		await process_frame
+		RenderingServer.force_draw(true)
+		dlg.get_texture().get_image().save_png(OS.get_environment("TMPDIR").path_join("roof.png"))
+	var old := Doc.revision(ui.plan)
+	dlg.apply()
+	await process_frame
+	check(ui.plan.footprints[0].roof.get("type")=="arch","arch UI commit")
+	check(Doc.save(ui.plan,ui.catalog,path)=="" and Doc.revision(Doc.read(ui.catalog,path).plan)==Doc.revision(ui.plan),"roof persistence")
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(path))
+	ui.session.undo()
+	check(Doc.revision(ui.plan)==old,"roof undo")
 	var geo = {"type":"FeatureCollection","features":[{"id":"test","geometry":{"type":"MultiPolygon","coordinates":[[[[112,30],[112.0002,30],[112.0002,30.0001],[112,30.0001],[112,30]]]]}}]}
 	check(src.parse(geo)=="" and src.rows.size()==1,"geographic multipolygon")
 	check(absf(src.project([112,30.0001]).y+11.132)<.005,"north and scale")

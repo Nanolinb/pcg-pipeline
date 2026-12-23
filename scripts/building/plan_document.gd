@@ -19,7 +19,7 @@ static func encode(obj: Resource) -> Dictionary:
 	var data := {}
 	for key in fields(obj):
 		var v: Variant = obj.get(key)
-		if key in ["handles","map_data"] and v.is_empty():
+		if key in ["handles","map_data","roof"] and v.is_empty():
 			continue
 		if CHILDREN.has(key):
 			data[key] = []
@@ -45,6 +45,8 @@ static func decode(data: Variant, obj: Resource, depth := 0) -> bool:
 		keys.erase("map_data")
 	if obj is PCGBuildingFootprint and data is Dictionary and not data.has("handles"):
 		keys.erase("handles")
+	if obj is PCGBuildingFootprint and data is Dictionary and not data.has("roof"):
+		keys.erase("roof")
 	if depth>2 or not data is Dictionary or not data.has_all(keys) or data.size()!=keys.size():
 		return false
 	for key in keys:

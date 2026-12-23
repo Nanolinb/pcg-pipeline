@@ -2,6 +2,7 @@
 class_name PCGBuildingGenerator
 extends RefCounted
 
+const Roof = preload("res://scripts/building/roof.gd")
 const Definition = preload("res://scripts/building/building_component_definition.gd")
 const MeshFactory = preload("res://scripts/building/building_mesh_factory.gd")
 const MeshBuildUtil = preload("res://addons/pcg_shared/mesh_build_util.gd")
@@ -80,6 +81,7 @@ func _build_fused(footprint: PCGBuildingFootprint, master_seed: String,
 	var all_panels_fused := true
 	for section in footprint.fused_sections:
 		section.ground_elevation = _base_elevation(section.normalized_polygon(),terrain)
+	var grouped := Roof.combined(footprint)
 	for section in footprint.fused_sections:
 		var ports := InteriorGenerator.new().shared_passages(section,footprint.fused_sections)
 		var local_ports := []
@@ -89,7 +91,7 @@ func _build_fused(footprint: PCGBuildingFootprint, master_seed: String,
 			if local:
 				local_ports.append(local)
 				exclusions.append(local.exclusion(section))
-		var result := _build_single(section, master_seed, catalog, source_obstacles, exclusions, terrain, local_ports, false,ports)
+		var result := _build_single(section, master_seed, catalog, source_obstacles, exclusions, terrain, local_ports, false,ports,grouped)
 		if not result["errors"].is_empty():
 			root.free()
 			return {"root": null, "errors": result["errors"]}
@@ -101,6 +103,9 @@ func _build_fused(footprint: PCGBuildingFootprint, master_seed: String,
 		rejected += int(section_root.get_meta("rejected_decorations"))
 		open_windows += int(section_root.get_meta("open_window_count", 0))
 		all_panels_fused = all_panels_fused and bool(section_root.get_meta("wall_panel_fused"))
+	if grouped:
+		var first = footprint.fused_sections[0]
+		triangle_count += Roof.build(root,footprint.normalized_polygon(),first.roof,first.ground_elevation+first.height())
 	var interior := InteriorGenerator.new().build(footprint.fused_sections)
 	root.add_child(interior["root"])
 	triangle_count += int(interior["triangle_count"])
@@ -124,13 +129,14 @@ func _build_fused(footprint: PCGBuildingFootprint, master_seed: String,
 func _build_single(footprint: PCGBuildingFootprint, master_seed: String,
 			catalog: PCGBuildingComponentCatalog, obstacles: Array = [],
 			facade_exclusions: Array = [], terrain: PCGBuildingPlan = null,
-			connectors: Array = [], include_interior: bool = true, shared_ports: Array = []) -> Dictionary:
+			connectors: Array = [], include_interior: bool = true, shared_ports: Array = [], grouped := false) -> Dictionary:
 	var errors := footprint.validation_errors()
 	errors.append_array(catalog.binding_errors(footprint))
 	if not errors.is_empty():
 		return {"root": null, "errors": errors}
 	var polygon := footprint.normalized_polygon()
 	var height := footprint.height()
+	var pitched := Roof.pitched(footprint.roof)
 	var base_elevation := _base_elevation(polygon, terrain)
 	footprint.ground_elevation = base_elevation
 	var root := Node3D.new()
@@ -196,9 +202,10 @@ func _build_single(footprint: PCGBuildingFootprint, master_seed: String,
 		var b := polygon[(edge_index + 1) % polygon.size()]
 		var edge := b - a
 		var length := edge.length()
-		count += _add_component(components, parapet,
-			_facade_transform(a, b, 0.5, height + parapet.size.y * 0.42),
-			Vector3(length / parapet.size.x, 1.0, 1.0), footprint.id)
+		if not pitched:
+			count += _add_component(components, parapet,
+				_facade_transform(a, b, 0.5, height + parapet.size.y * 0.42),
+				Vector3(length / parapet.size.x, 1.0, 1.0), footprint.id)
 		var spacing := maxf(window.size.x * 1.75, 1.25)
 		var blocked := _blocked_intervals(facade_exclusions, edge_index, length)
 		for floor_index in footprint.floors:
@@ -276,15 +283,16 @@ func _build_single(footprint: PCGBuildingFootprint, master_seed: String,
 					count += _add_decoration(components, drying, _facade_transform(a, b, t, drying_y),
 						Vector3.ONE, footprint.id, base_elevation, polygon, edge_index, t, obstacles, occupied, slot_id, diagnostics)
 	# 连廊门套由廊桥组件在桥端生成（见 skybridge_generator._append_portal），建筑侧只裁切门洞。
-	var roof_point := _roof_anchor(polygon)
-	var roof_transform := Transform3D(Basis.IDENTITY, Vector3(roof_point.x, height + roof.size.y * 0.5, roof_point.y))
-	count += _add_component(components, roof, roof_transform, Vector3.ONE, footprint.id)
-	occupied.append({"bounds": _component_bounds(roof, roof_transform, Vector3.ONE, base_elevation), "host_id": &"roof_hatch"})
-	var drying_transform := _roof_drying_transform(polygon, roof_drying, parapet, roof_point, height, occupied, base_elevation)
-	if not drying_transform.is_empty():
-		count += _add_component(components, roof_drying, drying_transform["transform"], Vector3.ONE, footprint.id)
-	else:
-		diagnostics["rejected"] += 1
+	if not pitched:
+		var roof_point := _roof_anchor(polygon)
+		var roof_transform := Transform3D(Basis.IDENTITY, Vector3(roof_point.x, height + roof.size.y * 0.5, roof_point.y))
+		count += _add_component(components, roof, roof_transform, Vector3.ONE, footprint.id)
+		occupied.append({"bounds": _component_bounds(roof, roof_transform, Vector3.ONE, base_elevation), "host_id": &"roof_hatch"})
+		var drying_transform := _roof_drying_transform(polygon, roof_drying, parapet, roof_point, height, occupied, base_elevation)
+		if not drying_transform.is_empty():
+			count += _add_component(components, roof_drying, drying_transform["transform"], Vector3.ONE, footprint.id)
+		else:
+			diagnostics["rejected"] += 1
 	# Keep original slot identities across fusion/separation. Suppress only
 	# decorations crossing a newly opened interior passage, without rerolling.
 	for port in shared_ports:
@@ -384,6 +392,12 @@ func _build_single(footprint: PCGBuildingFootprint, master_seed: String,
 		wall_triangles += MeshBuildUtil.triangle_count(shell.inner) + MeshBuildUtil.triangle_count(shell.details)
 	else:
 		wall_triangles += MeshBuildUtil.triangle_count(body.mesh)
+	if pitched and not grouped:
+		var added := Roof.build(root,polygon,footprint.roof,height)
+		if added==0:
+			root.free()
+			return {"root":null,"errors":PackedStringArray(["屋面裁切失败"])}
+		wall_triangles += added
 	var interior_triangles := 0
 	if include_interior:
 		var interior := InteriorGenerator.new().build([footprint])

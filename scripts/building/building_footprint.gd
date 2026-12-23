@@ -3,6 +3,7 @@ class_name PCGBuildingFootprint
 extends Resource
 
 const Contour = preload("res://scripts/building/footprint_curve.gd")
+@export var roof: Dictionary = {}
 @export var handles := PackedVector2Array()
 @export var id: StringName = &""
 @export var polygon := PackedVector2Array()
@@ -62,6 +63,10 @@ func height() -> float:
 
 func validation_errors() -> PackedStringArray:
 	var errors := PackedStringArray()
+	var problem := preload("res://scripts/building/roof.gd").constraints(self)
+	if problem!="":
+		errors.append(problem)
+		return errors
 	if id.is_empty():
 		errors.append("建筑 ID 不能为空。")
 	if not handles.is_empty():
@@ -144,6 +149,8 @@ func semantic_data() -> Dictionary:
 			String(double_door_component_id),
 		],
 	}
+	if not roof.is_empty():
+		data["roof"] = roof.duplicate(true)
 	if is_fused():
 		var sections: Array = []
 		for section in fused_sections:

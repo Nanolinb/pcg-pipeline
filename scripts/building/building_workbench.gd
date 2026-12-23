@@ -339,6 +339,7 @@ func _build_ui() -> void:
 	separate_button.disabled = true
 	fusion_mode_option = _make_fusion_mode_option()
 	left.add_child(fusion_mode_option)
+	_button(left,"屋顶结构  ·  分区与高度",func(): preload("res://scripts/building/roof_editor.gd").new().edit(self))
 	_button(left,"整栋 / 分翼编辑",func(): preload("res://scripts/map_import/courtyard.gd").edit(self))
 	interior_button = _button(left, "内部结构生成 / 侧视查看", _toggle_interior_preview)
 	interior_button.disabled = true
@@ -1468,7 +1469,7 @@ func _update_inspector() -> void:
 			footprint.id, footprint.fused_sections.size(), footprint.height(),
 			"\n".join(sections), rule % footprint.minimum_floors()]
 	else:
-		selected_label.text = "%s · %.2f m 高" % [footprint.id, footprint.height()]
+		selected_label.text = "%s · %.2f m 高" % [footprint.id, footprint.height()+preload("res://scripts/building/roof.gd").rise(footprint.roof)]
 	if detail_selected_label != null:
 		detail_selected_label.text = selected_label.text
 	floors_spin.set_value_no_signal(footprint.floors)

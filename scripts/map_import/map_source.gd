@@ -141,13 +141,17 @@ func footprint(row:Dictionary, sample:int):
 	var h := number(p.get("floor_height",0))
 	var body := number(p.get("eave_height",0))
 	var total := number(p.get("height",0))
+	var form = p.get("roof:shape",p.get("roof_shape",""))
+	var kind_roof = {"gabled":"gable","hipped":"hip","skillion":"shed","round":"arch","sawtooth":"saw"}.get(form,form)
+	if kind_roof in preload("res://scripts/building/roof.gd").TYPES:
+		f.roof = {"type":kind_roof,"rise":number(p.get("roof:height",p.get("roof_height",3.)))}
 	if body==0 and total>0:
-		body = total-number(p.get("roof:height",p.get("roof_height",0)))
+		body = total-preload("res://scripts/building/roof.gd").rise(f.roof) if not f.roof.is_empty() else total-number(p.get("roof:height",p.get("roof_height",0)))
 	if n==0:
 		n = maxf(1,round(body/(h if h>0 else DEFAULTS[kind][1]))) if body>0 else DEFAULTS[kind][0]
 	f.floors = int(n)
 	f.floor_height = h if h>0 else (body/n if body>0 and n>0 else DEFAULTS[kind][1])
-	if n!=floor(n) or body<0 or (body>0 and absf(f.height()-body)>.05):
+	if n!=floor(n) or body<0 or (total>0 and body<=0) or (body>0 and absf(f.height()-body)>.05):
 		return null
 	if not row.holes.is_empty() and not preload("res://scripts/map_import/courtyard.gd").divide(f,row.holes[0]):
 		return null
@@ -204,7 +208,7 @@ func prepare(plan:PCGBuildingPlan, append:bool, sample:int, update:=false) -> Di
 	return {"plan":next,"issues":issues,"added":added,"updated":updated}
 
 static func values(f) -> Dictionary:
-	return {"floors":f.floors,"floor_height":f.floor_height,"use":f.interior_design.use,
+	return {"roof":f.roof.duplicate(true),"floors":f.floors,"floor_height":f.floor_height,"use":f.interior_design.use,
 		"polygon":PCGEditCommand.normalize_value(Array(f.polygon))}
 
 static func same(a,b) -> bool:
@@ -219,7 +223,7 @@ static func merge_row(plan,current,incoming,row,record,issues,barriers) -> bool:
 	var locks = record.get("locks",[])
 	var p:Dictionary = row.props
 	var has_height := p.has("height") or p.has("eave_height")
-	var provided := {"floors":p.has("num_floors") or p.has("levels") or p.has("building:levels"),
+	var provided := {"roof":not incoming.roof.is_empty(),"floors":p.has("num_floors") or p.has("levels") or p.has("building:levels"),
 		"floor_height":p.has("floor_height") or has_height,"use":USES.has(p.get("use",p.get("building",""))),"polygon":true}
 	var linked:bool = not plan.connectors_for_building(current.id).is_empty()
 	for slot in plan.bindings:
@@ -319,7 +323,7 @@ static func locks_dialog(ui):
 	dlg.title = "增量更新 · 保留选中属性"
 	var stack := VBoxContainer.new()
 	dlg.add_child(stack)
-	for pair in [["floors","楼层数"],["floor_height","层高"],["polygon","外轮廓"],["use","用途"]]:
+	for pair in [["floors","楼层数"],["floor_height","层高"],["polygon","外轮廓"],["use","用途"],["roof","屋顶结构"]]:
 		var b := CheckBox.new()
 		b.name = pair[0]
 		b.text = pair[1]
