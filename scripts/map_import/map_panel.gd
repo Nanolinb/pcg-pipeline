@@ -1,6 +1,7 @@
 extends ConfirmationDialog
 const Source = preload("res://scripts/map_import/map_source.gd")
 const Doc = preload("res://scripts/building/plan_document.gd")
+var photo := preload("res://scripts/map_import/map_image.gd").new()
 var region := preload("res://scripts/map_import/map_range.gd").new()
 var raw = {}
 var src := Source.new()
@@ -58,7 +59,11 @@ func open(editor):
 	sidebar.add_child(query)
 	query.setup(self)
 	query.hide()
-	button("选择本地 GeoJSON …",pick)
+	button("本地地图 / 图片 …",pick)
+	sidebar.add_child(photo)
+	photo.setup(self)
+	if FileAccess.file_exists(photo.DRAFT):
+		button("继续上次图片草稿",photo.restore)
 	button("试用工业街区示例",func():
 		import_mode.select(1)
 		load_data(JSON.parse_string(FileAccess.get_file_as_string("res://assets/map_samples/factory.geojson")),"示例 · 机库 / 办公 / 车间 / 住宅"))
@@ -100,14 +105,20 @@ func pick():
 	var picker := FileDialog.new()
 	picker.file_mode = FileDialog.FILE_MODE_OPEN_FILE
 	picker.access = FileDialog.ACCESS_FILESYSTEM
-	picker.filters = PackedStringArray(["*.geojson,*.json ; GeoJSON"])
+	picker.filters = PackedStringArray(["*.geojson,*.json,*.jpg,*.jpeg,*.png,*.webp ; 地图或图片"])
 	add_child(picker)
-	picker.file_selected.connect(func(path): load_data(JSON.parse_string(FileAccess.get_file_as_string(path)),path.get_file()))
+	picker.file_selected.connect(func(path):
+		if path.get_extension().to_lower() in ["geojson","json"]:
+			load_data(JSON.parse_string(FileAccess.get_file_as_string(path)),path.get_file())
+		else:
+			photo.load_photo(path))
 	picker.visibility_changed.connect(func():
 		if not picker.visible: picker.queue_free())
 	picker.popup_centered_ratio(.8)
 
-func load_data(data,tag:String):
+func load_data(data,tag:String,from_photo:=false):
+	if not from_photo:
+		photo.reset()
 	if not is_instance_valid(ui):
 		return
 	raw = data
@@ -129,6 +140,9 @@ func fit():
 	zoom = 1.
 	pan = Vector2.ZERO
 	var points := PackedVector2Array()
+	if photo.texture:
+		var dim := Vector2(photo.source.get_size())
+		points.append_array(photo.transform*PackedVector2Array([Vector2.ZERO,dim,Vector2(dim.x,0),Vector2(0,dim.y)]))
 	for row in src.rows:
 		points.append_array(row.poly)
 	bounds = Rect2()
@@ -179,6 +193,7 @@ func _draw_map(canvas:Control):
 		o += pan
 		offset = o
 		factor = k
+	photo.draw(canvas,Transform2D(Vector2(k,0),Vector2(0,k),o))
 	for row in src.rows:
 		var poly := PackedVector2Array()
 		for p in row.poly:
@@ -207,7 +222,7 @@ func _draw_map(canvas:Control):
 	canvas.draw_string(ThemeDB.fallback_font,Vector2(14,24),"N ↑   ·   %.1f × %.1f m" % [bounds.size.x,bounds.size.y],HORIZONTAL_ALIGNMENT_LEFT,-1,14,Color("bcdbda"))
 
 func _input_map(event:InputEvent):
-	if region.input(event):
+	if photo.input(event) or region.input(event):
 		return
 	if event is InputEventMouseMotion and event.button_mask&MOUSE_BUTTON_MASK_RIGHT:
 		pan += event.relative

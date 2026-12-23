@@ -14,7 +14,7 @@ func setup(host):
 		tool.add_item(text)
 	panel.sidebar.add_child(tool)
 	tool.item_selected.connect(func(_index): clear_trace())
-	panel.button("重置范围与裁切",func(): panel.load_data(panel.raw,panel.filename.text))
+	panel.button("重置范围与裁切",func(): panel.load_data(panel.raw,panel.filename.text,panel.photo.visible))
 
 func clear_trace():
 	trace.clear()

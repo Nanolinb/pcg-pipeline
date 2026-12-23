@@ -34,6 +34,23 @@ func run():
 		await process_frame
 		RenderingServer.force_draw(true)
 		panel.get_texture().get_image().save_png(OS.get_environment("TMPDIR").path_join("map.png"))
+	var sheet := Image.create(1000,640,false,Image.FORMAT_RGB8)
+	sheet.fill(Color.WHITE)
+	sheet.fill_rect(Rect2i(150,150,135,95),Color.BLACK)
+	sheet.fill_rect(Rect2i(500,125,25,25),Color.BLACK)
+	var image_path := "user://map_test_%s.png" % Time.get_ticks_usec()
+	sheet.save_png(image_path)
+	panel.photo.load_photo(ProjectSettings.globalize_path(image_path))
+	check(panel.src.rows.size()==2,"small and large buildings")
+	panel.photo.labels = [{"x":.22,"y":.3,"text":"6F"}]
+	panel.photo.width.value = 200
+	panel.photo.set_width()
+	check(panel.result.plan.footprints[-1].floors==6 or panel.result.plan.footprints[-2].floors==6,"label association")
+	check(is_equal_approx(panel.photo.transform.x.length(),.2),"target width")
+	var link = panel.photo.between(Vector2.ZERO,Vector2(500,0),Vector2(3,4),Vector2(3,104))
+	check((link*Vector2(100,0)).distance_to(Vector2(3,24))<.001,"rotate and calibrate")
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(image_path))
+	panel.load_data(data,"factory")
 	var region = panel.region
 	region.start = Vector2(-27,-17)
 	region.apply_region(region.rect(Vector2(0,0)),false,false)
