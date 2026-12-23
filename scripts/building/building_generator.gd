@@ -47,12 +47,12 @@ func build_building(footprint: PCGBuildingFootprint, master_seed: String,
 			facade_exclusions: Array = [], terrain: PCGBuildingPlan = null,
 			connectors: Array = []) -> Dictionary:
 	if footprint.is_fused():
-		return _build_fused(footprint, master_seed, catalog, obstacles, terrain)
+		return _build_fused(footprint, master_seed, catalog, obstacles, terrain, connectors)
 	return _build_single(footprint, master_seed, catalog, obstacles, facade_exclusions, terrain, connectors)
 
 func _build_fused(footprint: PCGBuildingFootprint, master_seed: String,
 			catalog: PCGBuildingComponentCatalog, obstacles: Array,
-			terrain: PCGBuildingPlan) -> Dictionary:
+			terrain: PCGBuildingPlan, connectors: Array = []) -> Dictionary:
 	var errors := footprint.validation_errors()
 	for section in footprint.fused_sections:
 		errors.append_array(catalog.binding_errors(section))
@@ -82,7 +82,14 @@ func _build_fused(footprint: PCGBuildingFootprint, master_seed: String,
 		section.ground_elevation = _base_elevation(section.normalized_polygon(),terrain)
 	for section in footprint.fused_sections:
 		var ports := InteriorGenerator.new().shared_passages(section,footprint.fused_sections)
-		var result := _build_single(section, master_seed, catalog, source_obstacles, [], terrain, [], false,ports)
+		var local_ports := []
+		var exclusions := []
+		for connector in connectors:
+			var local = connector.on_wing(footprint,section)
+			if local:
+				local_ports.append(local)
+				exclusions.append(local.exclusion(section))
+		var result := _build_single(section, master_seed, catalog, source_obstacles, exclusions, terrain, local_ports, false,ports)
 		if not result["errors"].is_empty():
 			root.free()
 			return {"root": null, "errors": result["errors"]}
@@ -110,6 +117,8 @@ func _build_fused(footprint: PCGBuildingFootprint, master_seed: String,
 		"exclusions": [],
 		"connectors": [],
 	}))
+	if terrain!=null and terrain.get_footprint(footprint.id)==footprint:
+		root.set_meta("semantic_digest", PCGCanonicalSerializer.hash_document(terrain.facade_signature_for(footprint.id)))
 	return {"root": root, "errors": PackedStringArray()}
 
 func _build_single(footprint: PCGBuildingFootprint, master_seed: String,

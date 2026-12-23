@@ -11,7 +11,7 @@ const WALL_THICKNESS := Routes.INSET
 const COLUMN_SIZE := 0.16
 const COLUMN_SPACING := 3.0
 const MAX_STEP_RISE := Routes.MAX_RISE
-const MAX_LEVEL_DELTA := 2.0
+const MAX_LEVEL_DELTA := 4.0
 
 func build(section_resources: Array) -> Dictionary:
 	var sections: Array[PCGBuildingFootprint] = []
@@ -40,13 +40,15 @@ func build(section_resources: Array) -> Dictionary:
 			var overlap := _largest_intersection(first.normalized_polygon(), second.normalized_polygon())
 			var touching := overlap.is_empty()
 			if touching:
-				overlap = _shared_landing(first.normalized_polygon(),second.normalized_polygon())
+				overlap = _safe_landing(first,second)
+				if overlap.is_empty() and not _shared_landing(first.normalized_polygon(),second.normalized_polygon()).is_empty():
+					warnings.append("%s / %s 无空闲通道" % [first.id,second.id])
 			if overlap.is_empty():
 				continue
 			var seen: Dictionary = {}
 			for level in first.floors:
 				var elevation := first.ground_elevation + float(level) * first.floor_height
-				var nearest := _nearest_floor_level(second, elevation)
+				var nearest := level if level<second.floors and absf(second.ground_elevation+level*second.floor_height-elevation)<=MAX_LEVEL_DELTA else _nearest_floor_level(second, elevation)
 				if nearest < 0:
 					continue
 				var other_elevation := second.ground_elevation + float(nearest) * second.floor_height
@@ -330,7 +332,18 @@ func _make_steps(overlap: PackedVector2Array,low: float,high: float,touching: bo
 	return {}
 
 # Give edge-contact fusions a landing centred on the shared segment.
-func _shared_landing(a: PackedVector2Array,b: PackedVector2Array) -> PackedVector2Array:
+func _safe_landing(first,second) -> PackedVector2Array:
+	var blocked := []
+	for section in [first,second]:
+		var routes := Routes.solve(section)
+		for level in routes.get("levels",[]):
+			for wall in level.walls:
+				blocked.append(wall.zone)
+			if not level.stair.is_empty() and not section.interior_design.get("stairs",[]).is_empty():
+				blocked.append(level.stair.zone)
+	return _shared_landing(first.normalized_polygon(),second.normalized_polygon(),blocked)
+
+func _shared_landing(a: PackedVector2Array,b: PackedVector2Array,blocked := []) -> PackedVector2Array:
 	for i in a.size():
 		var p := a[i]
 		var edge := a[(i+1)%a.size()]-p
@@ -345,9 +358,19 @@ func _shared_landing(a: PackedVector2Array,b: PackedVector2Array) -> PackedVecto
 			if high-low<1.25:
 				continue
 			var mid := p+axis*(low+high)*.5
-			var normal := Vector2(-axis.y,axis.x)*1.3
+			var normal := Vector2(-axis.y,axis.x)*1.36
 			var w := axis*.6
-			return PackedVector2Array([mid-w-normal,mid+w-normal,mid+w+normal,mid-w+normal])
+			for step in range(1+floori((high-low-1.2)/.4)):
+				for sign_dir in [-1,1]:
+					var center:Vector2 = mid+axis*(step*.2*sign_dir)
+					var pad := PackedVector2Array([center-w-normal,center+w-normal,center+w+normal,center-w+normal])
+					var clear := true
+					for zone in blocked:
+						if not Geometry2D.intersect_polygons(zone,pad).is_empty():
+							clear = false
+							break
+					if clear:
+						return pad
 	return PackedVector2Array()
 
 func shared_passages(section: PCGBuildingFootprint,sections: Array) -> Array:
@@ -381,7 +404,7 @@ func shared_passages(section: PCGBuildingFootprint,sections: Array) -> Array:
 						out.append({"edge_index":i,"s0":center-width,"s1":center+width,"y0":bottom,
 							"y1":top,"depth":WALL_THICKNESS,"overlap":true})
 			continue
-		var pad := _shared_landing(poly,other.normalized_polygon())
+		var pad := _safe_landing(section,other)
 		if pad.is_empty():
 			continue
 		var mid := (pad[0]+pad[2])*.5

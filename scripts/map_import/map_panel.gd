@@ -173,6 +173,11 @@ func _draw_map(canvas:Control):
 		if not valid:
 			tone = Color("ffb070")
 		canvas.draw_colored_polygon(poly,Color(tone,.37 if row.selected else .1))
+		for ring in row.holes:
+			var yard := PackedVector2Array()
+			for p in ring:
+				yard.append(o+p*k)
+			canvas.draw_colored_polygon(yard,Color("13242c"))
 		poly.append(poly[0])
 		canvas.draw_polyline(poly,tone,1.6,true)
 		if canvas==preview:

@@ -110,7 +110,7 @@ static func validate(plan: PCGBuildingPlan, catalog: PCGBuildingComponentCatalog
 	var ids := {}
 	for f in plan.footprints:
 		for section in f.fused_sections if f.is_fused() else [f]:
-			if ids.has(section.id) or section.floors<1 or section.floors>12 or section.floor_height<2 or section.floor_height>5:
+			if ids.has(section.id) or section.floors<1 or section.floors>64 or section.floor_height<2 or section.floor_height>24:
 				return "分区 ID 重复或楼层参数越界"
 			ids[section.id] = true
 			errors.append_array(catalog.binding_errors(section))

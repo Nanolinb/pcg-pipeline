@@ -642,6 +642,8 @@ func _pick_footprint(point: Vector2) -> PCGBuildingFootprint:
 	for index in range(plan.footprints.size() - 1, -1, -1):
 		var footprint := plan.footprints[index]
 		if footprint != null and Geometry2D.is_point_in_polygon(point, footprint.normalized_polygon()):
+			if footprint.is_fused() and _section_at_point(footprint,point)==&"":
+				continue
 			return footprint
 	return null
 
@@ -738,7 +740,8 @@ func _draw() -> void:
 		var selected := selected_ids.has(footprint.id)
 		var fill := footprint.wall_color.darkened(0.2 if selected else 0.45)
 		fill.a = 0.9
-		draw_colored_polygon(points, fill)
+		if not footprint.is_fused():
+			draw_colored_polygon(points, fill)
 		var outline := points.duplicate()
 		outline.append(points[0])
 		draw_polyline(outline, Color("f4c66a") if selected else footprint.wall_color.lightened(0.25), 2.5 if selected else 1.5, true)
@@ -750,6 +753,7 @@ func _draw() -> void:
 					section_points.append(world_to_screen(point))
 				if section_points.is_empty():
 					continue
+				draw_colored_polygon(section_points,fill)
 				var section_outline := section_points.duplicate()
 				section_outline.append(section_points[0])
 				var section_color := Color("8fe0d0") if section.id == selected_section_id else Color("9cb7bd")

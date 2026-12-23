@@ -338,6 +338,7 @@ func _build_ui() -> void:
 	separate_button.disabled = true
 	fusion_mode_option = _make_fusion_mode_option()
 	left.add_child(fusion_mode_option)
+	_button(left,"整栋 / 分翼编辑",func(): preload("res://scripts/map_import/courtyard.gd").edit(self))
 	interior_button = _button(left, "内部结构生成 / 侧视查看", _toggle_interior_preview)
 	interior_button.disabled = true
 	add_child(template_dialog)
@@ -416,9 +417,9 @@ func _build_ui() -> void:
 	selected_label = Label.new()
 	selected_label.add_theme_color_override("font_color", Color("f4cf83"))
 	right.add_child(selected_label)
-	floors_spin = _spin_row(right, "楼层数", 1.0, 12.0, 1.0)
+	floors_spin = _spin_row(right, "楼层数", 1.0, 64.0, 1.0)
 	floors_spin.value_changed.connect(_on_floors_changed)
-	floor_height_spin = _spin_row(right, "层高（米）", 2.0, 5.0, 0.05)
+	floor_height_spin = _spin_row(right, "层高（米）", 2.0, 24.0, 0.05)
 	floor_height_spin.value_changed.connect(_on_floor_height_changed)
 	seed_spin = _spin_row(right, "细节种子", 0.0, 9999.0, 1.0)
 	seed_spin.value_changed.connect(_on_seed_changed)
@@ -566,9 +567,9 @@ func _open_detail_window() -> void:
 		detail_selected_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		detail_selected_label.add_theme_color_override("font_color", Color("f4cf83"))
 		inspector.add_child(detail_selected_label)
-		detail_floors_spin = _spin_row(inspector, "楼层数", 1.0, 12.0, 1.0)
+		detail_floors_spin = _spin_row(inspector, "楼层数", 1.0, 64.0, 1.0)
 		detail_floors_spin.value_changed.connect(_on_floors_changed)
-		detail_floor_height_spin = _spin_row(inspector, "层高（米）", 2.0, 5.0, 0.05)
+		detail_floor_height_spin = _spin_row(inspector, "层高（米）", 2.0, 24.0, 0.05)
 		detail_floor_height_spin.value_changed.connect(_on_floor_height_changed)
 		detail_seed_spin = _spin_row(inspector, "细节种子", 0.0, 9999.0, 1.0)
 		detail_seed_spin.value_changed.connect(_on_seed_changed)
@@ -1596,6 +1597,24 @@ func _refresh_fused_outline(footprint: PCGBuildingFootprint) -> bool:
 	var others: Array = []
 	for index in range(1, footprint.fused_sections.size()):
 		others.append(footprint.fused_sections[index].normalized_polygon())
+	if plan.map_data.get("sources",{}).get(String(footprint.id),{}).get("geometry",[]).size()>1:
+		var shell := primary
+		var holes := 0
+		for part in others:
+			var merged := Geometry2D.merge_polygons(shell,part)
+			var outside := 0
+			for ring in merged:
+				if Geometry2D.is_polygon_clockwise(ring):
+					holes += 1
+				else:
+					shell = ring
+					outside += 1
+			if outside!=1:
+				return false
+		if holes!=1:
+			return false
+		footprint.polygon = shell
+		return true
 	if not FootprintGeometryOps.can_fuse(primary, others):
 		return false
 	footprint.polygon = FootprintGeometryOps.fuse(primary, others)

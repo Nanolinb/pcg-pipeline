@@ -103,11 +103,11 @@ func _polygon(rings,key:String,props:Dictionary,seen:Dictionary) -> String:
 			origin = prior
 			return issues[0]
 		polys.append(f.normalized_polygon())
-	if polys.size()>1:
+	if polys.size()>2:
 		origin = prior
-		return "含内院，保留原始环待处理"
+		return "多内院，保留原始环待处理"
 	seen[key] = true
-	rows.append({"key":key,"rings":rings,"props":props,"poly":polys[0],"selected":true})
+	rows.append({"key":key,"rings":rings,"props":props,"poly":polys[0],"holes":polys.slice(1),"selected":true})
 	return ""
 
 static func number(value) -> float:
@@ -136,6 +136,8 @@ func footprint(row:Dictionary, sample:int):
 	f.floor_height = h if h>0 else (body/n if body>0 and n>0 else DEFAULTS[kind][1])
 	if n!=floor(n) or body<0 or (body>0 and absf(f.height()-body)>.05):
 		return null
+	if not row.holes.is_empty() and not preload("res://scripts/map_import/courtyard.gd").divide(f,row.holes[0]):
+		return null
 	return f
 
 func prepare(plan:PCGBuildingPlan, append:bool, sample:int) -> Dictionary:
@@ -155,7 +157,7 @@ func prepare(plan:PCGBuildingPlan, append:bool, sample:int) -> Dictionary:
 			continue
 		var f = footprint(row,sample)
 		if f==null or not f.validation_errors().is_empty():
-			issues.append(row.key+" · 高度冲突或超限")
+			issues.append(row.key+" · 轮廓或高度待核对")
 			var draft := {"key":row.key,"geometry":row.rings,"properties":row.props,"source":source}
 			if not draft in d.pending:
 				d.pending.append(draft)

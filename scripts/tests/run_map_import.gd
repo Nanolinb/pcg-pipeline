@@ -67,9 +67,36 @@ func run():
 	hole.geometry.coordinates.append([[12,-11],[17,-11],[17,-5],[12,-5],[12,-11]])
 	data.features.append(hole)
 	data.features.append({"geometry":{"type":"Polygon","coordinates":[[[0,0],[5,5],[5,0],[0,5],[0,0]]]}})
-	check(src.parse(data)=="" and src.pending.size()==2 and src.rows.size()==4,"hold invalid and court")
+	check(src.parse(data)=="" and src.pending.size()==1 and src.rows.size()==5,"hold invalid and court")
 	var mixed = src.prepare(ui.plan,false,0)
-	check(mixed.plan.map_data.pending.size()==2 and mixed.added==4,"preserve raw")
+	check(mixed.plan.map_data.pending.size()==1 and mixed.added==5,"preserve raw")
+	var court = mixed.plan.footprints[-1]
+	check(court.fused_sections.size()==4,"four wings")
+	for section in court.fused_sections:
+		check(not Geometry2D.is_point_in_polygon(Vector2(15,-8),section.polygon),"courtyard clear")
+	court.fused_sections[0].floor_height = 2.6
+	court.fused_sections[1].floor_height = 4.8
+	mixed.plan.footprints[0].floor_height = 9.
+	mixed.plan.footprints[1].floors = 18
+	check(ui._replace_plan(mixed.plan,"court"),"height and courtyard "+ui.status_label.text)
+	check(Doc.save(ui.plan,ui.catalog,path)=="" and Doc.read(ui.catalog,path).error=="","height persistence")
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(path))
+	var a := PCGBuildingFootprint.new()
+	a.id = &"A"
+	a.polygon = PackedVector2Array([Vector2.ZERO,Vector2(12,0),Vector2(12,12),Vector2(0,12)])
+	a.floors = 2
+	a.floor_height = 2.6
+	var b = a.duplicate(true)
+	b.id = &"B"
+	b.floor_height = 4.8
+	b.polygon = Transform2D(0,Vector2(12,0))*a.polygon
+	var generator := PCGBuildingInteriorGenerator.new()
+	var built := generator.build([a,b])
+	check(built.connections==1,"2.2 m cross-wing flight")
+	var steps = built.root.get_node("FloorSteps_A_B_0")
+	check(is_equal_approx(steps.get_meta("from_elevation"),2.6) and is_equal_approx(steps.get_meta("to_elevation"),4.8),"target floor")
+	check(steps.get_child_count()>0 and not generator.shared_passages(a,[a,b]).is_empty(),"collision and wall opening")
+	built.root.free()
 	var geo = {"type":"FeatureCollection","features":[{"id":"test","geometry":{"type":"MultiPolygon","coordinates":[[[[112,30],[112.0002,30],[112.0002,30.0001],[112,30.0001],[112,30]]]]}}]}
 	check(src.parse(geo)=="" and src.rows.size()==1,"geographic multipolygon")
 	check(absf(src.project([112,30.0001]).y+11.132)<.005,"north and scale")
