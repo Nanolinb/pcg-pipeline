@@ -349,7 +349,7 @@ func _build_single(footprint: PCGBuildingFootprint, master_seed: String,
 		root.add_child(visual)
 	var shell_caps := MeshInstance3D.new()
 	shell_caps.name = "BuildingCaps" if body != null else "WallCaps"
-	shell_caps.mesh = MeshFactory.caps(polygon, height, passage_openings)
+	shell_caps.mesh = MeshFactory.caps(polygon, height, passage_openings, Roof.space(footprint.roof)=="closed")
 	var cap_material := wall_material.duplicate() as StandardMaterial3D
 	cap_material.cull_mode = BaseMaterial3D.CULL_DISABLED
 	shell_caps.material_override = cap_material

@@ -179,7 +179,7 @@ func refresh():
 		selector.add_item("%dF%s" % [i+1,"  •" if section.interior_design.get("levels",{}).has(str(i)) else ""])
 	selector.select(level)
 	program.select(Routes.USES.keys().find(section.interior_design.use))
-	modes.stairs.disabled = level==section.floors-1
+	modes.stairs.disabled = level==section.floors-1 and not Routes.Roof.attic(section)
 	_mode("halls" if modes.stairs.disabled and mode=="stairs" else mode)
 	var bounds := FootprintGeometryOps.polygon_bounds(section.normalized_polygon())
 	var y := section.ground_elevation + level*section.floor_height

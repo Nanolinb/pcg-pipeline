@@ -6,6 +6,7 @@ var target
 var host
 var fields := {}
 var kind := 0
+var space := OptionButton.new()
 var split := OptionButton.new()
 var total := CheckBox.new()
 var storey := CheckBox.new()
@@ -14,6 +15,7 @@ var all_wings := CheckBox.new()
 var notice := Label.new()
 var preview := Control.new()
 var choices := []
+var stair := {}
 var horizontal := false
 var ready_ui := false
 var bounds := Rect2()
@@ -83,6 +85,11 @@ func edit(owner_ui):
 	horizontal = r.get("horizontal",false)
 	split.item_selected.connect(func(_index): refresh())
 	grid.add_child(split)
+	for text in ["封闭顶板","顶层挑空","可进入阁楼"]:
+		space.add_item(text)
+	space.select(["closed","open","attic"].find(r.get("space",Roof.default_space(target))))
+	grid.add_child(space)
+	space.item_selected.connect(func(_i): refresh())
 	for opt in [[storey,"锁定层高",r.is_empty() or r.has("storey")],[total,"锁定当前总高",r.has("total")],[all_wings,"应用整栋",ui._route_target()==null],[group,"同高合并",r.get("group",true)]]:
 		opt[0].text = opt[1]
 		opt[0].button_pressed = opt[2]
@@ -114,7 +121,7 @@ func draw_icon(b:Button,index:int):
 	b.draw_string(ThemeDB.fallback_font,Vector2(0,65),Roof.LABELS[index],HORIZONTAL_ALIGNMENT_CENTER,b.size.x,16,color)
 
 func config() -> Dictionary:
-	var r := {"type":Roof.TYPES[kind],"group":group.button_pressed,"horizontal":horizontal,"split":["auto","whole","manual"][split.selected]}
+	var r := {"space":["closed","open","attic"][space.selected],"type":Roof.TYPES[kind],"group":group.button_pressed,"horizontal":horizontal,"split":["auto","whole","manual"][split.selected]}
 	for key in fields:
 		r[key] = fields[key].value
 	return r
@@ -137,6 +144,10 @@ func draw_plan():
 		var edge:PackedVector2Array = tr*zone
 		edge.append(edge[0])
 		preview.draw_polyline(edge,Color("83e8ca"),2,true)
+	if not stair.is_empty():
+		preview.draw_colored_polygon(tr*stair.zone,Color("fbbe65"))
+		preview.draw_line(tr*stair.a,tr*stair.b,Color("7b501d"),2,true)
+		preview.draw_circle(tr*stair.b,4,Color.WHITE)
 	preview.draw_string(ThemeDB.fallback_font,Vector2(14,preview.size.y-12),"拖一条横线或竖线划分屋面",HORIZONTAL_ALIGNMENT_LEFT,-1,14,Color("9ab4c4"))
 
 func cut_input(event):
@@ -169,12 +180,17 @@ func refresh():
 		choices[i].button_pressed = kind==i
 		choices[i].queue_redraw()
 	preview.queue_redraw()
+	space.disabled = kind==0
 	for key in fields:
 		fields[key].editable = kind!=0 and (key!="bays" or kind==4) and (key!="cut" or split.selected==2)
 	var draft = target.duplicate(true)
 	var issue := change(draft)
 	var n := Roof.zones(target.normalized_polygon(),config()).size()
 	var info := "%d 层 × %.2f m   +   屋顶 %.2f m     总高 %.2f m     ·     %d 区" % [draft.floors,draft.floor_height,Roof.rise(draft.roof),draft.height()+Roof.rise(draft.roof),n]
+	stair.clear()
+	if Roof.attic(draft) and issue=="":
+		stair = preload("res://scripts/building/interior_routes.gd").solve(draft).levels[-1].stair.duplicate(true)
+		info += " · 橙色梯位净高 ≥ 2 m"
 	if kind!=0: info += "\n坡顶暂停女儿墙、检修屋及晾晒架，原绑定保留。"
 	if kind in [1,2,3,4]:
 		var dim := Roof.BOUNDS.polygon_bounds(Roof.frame(draft.roof).affine_inverse()*Roof.zones(target.normalized_polygon(),draft.roof)[0]).size

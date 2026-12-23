@@ -9,7 +9,7 @@ const RANGES := {"rise":[.1,30.],"angle":[-180.,180.],"overhang":[0.,2.],"bays":
 static func valid(r:Dictionary) -> bool:
 	if r.is_empty():
 		return true
-	if not r.get("type") in TYPES or not r.get("split","auto") in ["auto","whole","manual"]:
+	if not r.get("space","closed") in ["open","attic","closed"] or not r.get("type") in TYPES or not r.get("split","auto") in ["auto","whole","manual"]:
 		return false
 	for k in RANGES:
 		if not r.has(k):
@@ -202,7 +202,7 @@ static func combined(f) -> bool:
 	if not f.is_fused():
 		return false
 	var first = f.fused_sections[0]
-	if not pitched(first.roof) or not first.roof.get("group",true):
+	if attic(first) or not pitched(first.roof) or not first.roof.get("group",true):
 		return false
 	var union:PackedVector2Array = first.normalized_polygon()
 	for wing in f.fused_sections.slice(1):
@@ -213,3 +213,60 @@ static func combined(f) -> bool:
 			return false
 		union = merged[0]
 	return Geometry2D.exclude_polygons(union,f.normalized_polygon()).is_empty()
+
+static func space(r:Dictionary) -> String:
+	return r.get("space","closed") if pitched(r) else "closed"
+
+static func attic(f) -> bool:
+	return space(f.roof)=="attic"
+
+static func default_space(f) -> String:
+	return "open" if f.interior_design.use in ["warehouse","workshop"] else "closed"
+
+static func clearance_patches(f) -> Array:
+	var r:Dictionary = f.roof
+	var parts := zones(f.normalized_polygon(),r)
+	var out := []
+	for zone in parts:
+		var outer:PackedVector2Array = zone
+		if parts.size()==1 and r.get("overhang",0)>0:
+			var expanded := Geometry2D.offset_polygon(zone,r.overhang,Geometry2D.JOIN_MITER)
+			if expanded.size()==1: outer = expanded[0]
+		out.append([zone,patches(outer,r)])
+	return out
+
+# The roof is affine on each patch. Its minimum above a rectangular tread
+# occurs at a vertex of the clipped tread, including ridge intersections.
+static func headroom(flight:Dictionary,steps:Array,parts:Array) -> float:
+	var axis:Vector2 = (flight.b-flight.a).normalized()
+	var width:float = flight.width
+	var end:Vector2 = flight.b
+	if flight.get("folded",false):
+		width = (width-.08)*.5
+		end = flight.a+Vector2(-axis.y,axis.x)*(width+.08)*.5
+		axis = -axis
+	var reach := 1.2
+	steps.append({"basis":Basis(Vector3.UP,-axis.angle()),"size":Vector3(reach,0,width),
+		"center":Vector3(end.x,0,end.y)+Vector3(axis.x,0,axis.y)*reach*.5})
+	for zone in parts:
+		if not Geometry2D.clip_polygons(flight.zone,zone[0]).is_empty(): continue
+		var inner := Geometry2D.offset_polygon(zone[0],-.18,Geometry2D.JOIN_MITER)
+		if inner.is_empty(): continue
+		var minimum := INF
+		for step in steps:
+			var rect := PackedVector2Array()
+			for corner in [Vector2(-1,-1),Vector2(1,-1),Vector2.ONE,Vector2(-1,1)]:
+				var world:Vector3 = step.center+step.basis*Vector3(step.size.x*corner.x*.5,0,step.size.z*corner.y*.5)
+				rect.append(Vector2(world.x,world.z))
+			if not inner.any(func(room): return Geometry2D.clip_polygons(rect,room).is_empty()):
+				return 0.
+			var top:float = step.center.y+step.size.y*.5
+			var hit := false
+			for patch in zone[1]:
+				for piece in Geometry2D.intersect_polygons(patch.poly,rect):
+					hit = true
+					for point in piece:
+						minimum = minf(minimum,level(patch,point)-top)
+			if not hit: return 0.
+		return minimum
+	return 0.

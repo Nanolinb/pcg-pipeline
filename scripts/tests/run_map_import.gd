@@ -194,6 +194,34 @@ func run():
 	DirAccess.remove_absolute(ProjectSettings.globalize_path(path))
 	ui.session.undo()
 	check(Doc.revision(ui.plan)==old,"roof undo")
+	const Routes = preload("res://scripts/building/interior_routes.gd")
+	a.floors = 1
+	a.roof = {"type":"gable","space":"closed","rise":4.}
+	for mode in ["closed","open","attic"]:
+		a.roof.space = mode
+		var built_space := factory.build_building(a,"test",ui.catalog)
+		check(built_space.errors.is_empty(),mode+" "+str(built_space.errors))
+		if built_space.root:
+			var shell = built_space.root.get_node("BuildingCaps")
+			check(is_equal_approx(shell.mesh.get_aabb().end.y,3. if mode=="closed" else 0.),mode+" top cap")
+			var collision = built_space.root.get_node("WallCollision").get_child(-1)
+			check(collision.shape.get_faces().size()==(12 if mode=="closed" else 6),mode+" cap collision")
+			var interior = built_space.root.get_node("InteriorStructure")
+			check(interior.get_meta("stair_flights")==int(mode=="attic"),mode+" stairs")
+			if mode=="attic":
+				var slab = interior.get_node("Floor_A_0_1")
+				check(slab.get_meta("openings").size()==1 and slab.get_child_count()>0,"attic slab cut and collision")
+			built_space.root.free()
+	var solved := Routes.solve(a)
+	check(solved.error=="" and solved.levels[0].stair.a.x>3,"automatic reposition")
+	a.interior_design.levels = {"0":{"stairs":Routes.encode(a,Vector2(6,3),Vector2(6,8))}}
+	check(Routes.solve(a).error=="","manual center flight")
+	var original_stair = a.interior_design.duplicate(true)
+	a.roof.rise = 1.8*6./(6.-.55)
+	check("20 cm" in Routes.solve(a).error and a.interior_design==original_stair,"protected stair 20cm deficit "+Routes.solve(a).error)
+	a.interior_design.erase("levels")
+	a.roof.rise = 1.8
+	check(not a.validation_errors().is_empty(),"no solution blocks")
 	var geo = {"type":"FeatureCollection","features":[{"id":"test","geometry":{"type":"MultiPolygon","coordinates":[[[[112,30],[112.0002,30],[112.0002,30.0001],[112,30.0001],[112,30]]]]}}]}
 	check(src.parse(geo)=="" and src.rows.size()==1,"geographic multipolygon")
 	check(absf(src.project([112,30.0001]).y+11.132)<.005,"north and scale")

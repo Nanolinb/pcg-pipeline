@@ -228,7 +228,7 @@ static func thick_shell(polygon: PackedVector2Array, height: float, thickness: f
 	}
 
 # 整栋屋顶/地面盖板（不含墙面）：分片显示模式用它保持整体外观封闭。
-static func caps(polygon: PackedVector2Array, height: float, openings: Array = []) -> ArrayMesh:
+static func caps(polygon: PackedVector2Array, height: float, openings: Array = [], top := true) -> ArrayMesh:
 	var vertices := PackedVector3Array()
 	var normals := PackedVector3Array()
 	var uvs := PackedVector2Array()
@@ -240,7 +240,7 @@ static func caps(polygon: PackedVector2Array, height: float, openings: Array = [
 	else:
 		cap_polygon = _augmented_cap_polygon(polygon, _openings_by_edge(polygon.size(), openings))
 		triangles = Geometry2D.triangulate_polygon(cap_polygon)
-	_add_caps(vertices, normals, uvs, indices, cap_polygon, triangles, height)
+	_add_caps(vertices, normals, uvs, indices, cap_polygon, triangles, height, top)
 	return MeshBuildUtil.mesh(vertices, normals, uvs, indices)
 
 # 单块墙板网格：局部 [0,width]×[0,height] 墙面，法线朝局部 +Z（放置基底的第三轴），
@@ -300,14 +300,15 @@ static func _augmented_cap_polygon(polygon: PackedVector2Array, by_edge: Diction
 
 static func _add_caps(vertices: PackedVector3Array, normals: PackedVector3Array,
 			uvs: PackedVector2Array, indices: PackedInt32Array,
-			cap_polygon: PackedVector2Array, triangles: PackedInt32Array, height: float) -> void:
+			cap_polygon: PackedVector2Array, triangles: PackedInt32Array, height: float, top := true) -> void:
 	for index in range(0, triangles.size(), 3):
 		var a := cap_polygon[triangles[index]]
 		var b := cap_polygon[triangles[index + 1]]
 		var c := cap_polygon[triangles[index + 2]]
-		MeshBuildUtil.add_face(vertices, normals, uvs, indices, PackedVector3Array([
-			Vector3(a.x, height, a.y), Vector3(b.x, height, b.y), Vector3(c.x, height, c.y),
-		]), Vector3.UP, PackedVector2Array([a, b, c]))
+		if top:
+			MeshBuildUtil.add_face(vertices, normals, uvs, indices, PackedVector3Array([
+				Vector3(a.x, height, a.y), Vector3(b.x, height, b.y), Vector3(c.x, height, c.y),
+			]), Vector3.UP, PackedVector2Array([a, b, c]))
 		MeshBuildUtil.add_face(vertices, normals, uvs, indices, PackedVector3Array([
 			Vector3(c.x, 0.0, c.y), Vector3(b.x, 0.0, b.y), Vector3(a.x, 0.0, a.y),
 		]), Vector3.DOWN, PackedVector2Array([c, b, a]))

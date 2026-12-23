@@ -11,6 +11,7 @@ const MAX_RISE = .18
 const INSET = .18
 const ROUTE_CLEARANCE = .025
 const HALL_ERROR = "通道至少 0.5 m，整条通道须在内墙以内"
+const Roof = preload("res://scripts/building/roof.gd")
 const Factory = preload("res://scripts/building/building_mesh_factory.gd")
 
 static func frame(f) -> Transform2D:
@@ -392,7 +393,7 @@ static func solve(f) -> Dictionary:
 		for field in changes:
 			if field not in ["stairs","halls","walls"] or not changes[field] is Array:
 				return _empty("楼层字段错误")
-		if int(key)==f.floors-1 and changes.has("stairs") and not changes.stairs.is_empty():
+		if not Roof.attic(f) and int(key)==f.floors-1 and changes.has("stairs") and not changes.stairs.is_empty():
 			return _empty("顶层不能设置上行梯，请先恢复该层")
 	var standard := _solve_floor(f,effective(spec,-1),{},true)
 	if standard.error!="":
@@ -403,7 +404,8 @@ static func solve(f) -> Dictionary:
 	var zones := []
 	var warnings := PackedStringArray()
 	for index in f.floors:
-		var floor_plan := _solve_floor(f,effective(spec,index),incoming,index<f.floors-1)
+		var attic:bool = index==f.floors-1 and Roof.attic(f)
+		var floor_plan := _solve_floor(f,effective(spec,index),incoming,index<f.floors-1 or attic,attic)
 		if floor_plan.error!="":
 			return _empty("%dF · %s" % [index+1,floor_plan.error])
 		if floor_plan.warning!="":
@@ -432,7 +434,7 @@ static func _clear(flight: Dictionary, out: Dictionary) -> bool:
 		return true
 	return _free(full,[below]) and _free(flight,[_padded(below,LANDING)])
 
-static func _solve_floor(f,spec: Dictionary,incoming: Dictionary,up: bool) -> Dictionary:
+static func _solve_floor(f,spec: Dictionary,incoming: Dictionary,up: bool,attic := false) -> Dictionary:
 	var out := _empty()
 	out.incoming = incoming
 	if not spec.stairs is Array or not spec.halls is Array or not spec.walls is Array or spec.halls.size()>12 or spec.walls.size()>32:
@@ -464,6 +466,7 @@ static func _solve_floor(f,spec: Dictionary,incoming: Dictionary,up: bool) -> Di
 		return out
 	var count := ceili(f.floor_height/MAX_RISE)
 	var width: float = STAIR[spec.use]
+	var patches := Roof.clearance_patches(f) if attic else []
 	if not spec.stairs.is_empty():
 		if not _valid_line(spec.stairs):
 			return _empty("梯段坐标错误")
@@ -474,16 +477,22 @@ static func _solve_floor(f,spec: Dictionary,incoming: Dictionary,up: bool) -> Di
 			return _empty("梯段须在内墙内，起止各留 0.48 m 平台")
 		if not _clear(flight,out):
 			return _empty("楼梯与通道、隔墙或下层梯洞冲突")
+		if attic:
+			var clearance := Roof.headroom(flight,flight_parts(flight,-f.floor_height,0),patches)
+			if clearance<1.999:
+				return _empty("保留手绘梯 · 净高 %.2f m，缺少 %d cm" % [clearance,ceili((2.-clearance)*100.-.01)])
 		out.stair = flight
-	elif f.floors>1:
-		out.stair = _auto_stair(f,count,width,out)
+	elif f.floors>1 or attic:
+		out.stair = _auto_stair(f,count,width,out,patches)
+		if attic and out.stair.is_empty():
+			return _empty("阁楼无可用梯位，需 2 m 净高。请增高屋顶或调整坡向")
 		if out.stair.is_empty():
 			out.warning = "无可用梯位，请扩大轮廓或调整划线"
 	if not out.stair.is_empty():
 		out.zones.append(_padded(out.stair,LANDING).zone)
 	return out
 
-static func _auto_stair(f,count: int,width: float,out: Dictionary) -> Dictionary:
+static func _auto_stair(f,count: int,width: float,out: Dictionary,patches := []) -> Dictionary:
 	var p: PackedVector2Array = f.normalized_polygon()
 	for folded in [false,true]:
 		var span := width*2+.08 if folded else width
@@ -497,11 +506,17 @@ static func _auto_stair(f,count: int,width: float,out: Dictionary) -> Dictionary
 			var run := minf(.26*steps+landing,a.distance_to(b)-1.4)
 			if run<.21*steps+landing:
 				continue
-			for dist in [.52+span*.5,.22+span*.5,2.35,3.5]:
+			var offsets := [.52+span*.5,.22+span*.5,2.35,3.5]
+			if not patches.is_empty():
+				var center := Roof.BOUNDS.polygon_bounds(p).get_center()
+				offsets.append((center-a).dot(n))
+			for dist in offsets:
 				var mid: Vector2 = (a+b)*.5+n*dist
 				var flight := line(f,encode(f,mid-axis*run*.5,mid+axis*run*.5),span)
 				if _fits(f,flight,LANDING) and _clear(flight,out):
 					flight.folded = folded
+					if not patches.is_empty() and Roof.headroom(flight,flight_parts(flight,-f.floor_height,0),patches)<1.999:
+						continue
 					return flight
 	return {}
 

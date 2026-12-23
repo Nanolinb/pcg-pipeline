@@ -100,7 +100,7 @@ func build(section_resources: Array) -> Dictionary:
 			if PCGBuildingFootprint.signed_area(slab_polygon) < 0.0:
 				slab_polygon.reverse()
 			var slab_mesh: ArrayMesh
-			for level in range(1, section.floors):
+			for level in range(1, section.floors+int(Routes.Roof.attic(section))):
 				var base := section.ground_elevation+level*section.floor_height
 				var holes: Array = cuts.get("%s:%d" % [section.id,roundi(base*1000)],[]).duplicate()
 				var below: Dictionary = routes.levels[level-1].stair
@@ -112,6 +112,7 @@ func build(section_resources: Array) -> Dictionary:
 					continue
 				var slab := MeshInstance3D.new()
 				slab.set_meta("openings",holes)
+				slab.set_meta("attic",level==section.floors)
 				slab.name = "Floor_%s_%d_%d" % [section.id, part_index, level]
 				slab.mesh = slab_mesh
 				slab.material_override = material
@@ -167,7 +168,7 @@ func build(section_resources: Array) -> Dictionary:
 
 func _partition(root: Node3D, section: PCGBuildingFootprint, wall: Dictionary, level: int,
 		index: int, low: float, material: Material, leaf_material: Material) -> int:
-	var h := section.floor_height-(SLAB_THICKNESS if level+1<section.floors else 0.)
+	var h := section.floor_height-(SLAB_THICKNESS if level+1<section.floors or Routes.Roof.attic(section) else 0.)
 	var clear := minf(2.1,h-.10)
 	var name := "Partition_%s_%d_%d" % [section.id,level,index]
 	var surface := SurfaceTool.new()
