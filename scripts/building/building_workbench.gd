@@ -327,6 +327,7 @@ func _build_ui() -> void:
 	left.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	left.add_theme_constant_override("separation", 9)
 	tool_scroll.add_child(left)
+	_button(left,"导入地图  ·  GeoJSON",_map_import)
 	plan_editor.add_outline_tools(left)
 	_button(left, "打开独立细节窗口", _open_detail_window)
 	_button(left, "新增面岛 / 建筑", _add_footprint)
@@ -2407,6 +2408,11 @@ func _sync_site():
 			if part.get_meta("component_role",-1) in [PCGBuildingComponentDefinition.Role.DOOR,PCGBuildingComponentDefinition.Role.DOUBLE_DOOR]:
 				doors[part.get_instance_id()] = {"door":part.position}
 	infrastructure.refresh(landscape,plan.site,doors)
+
+func _map_import():
+	var dlg := preload("res://scripts/map_import/map_panel.gd").new()
+	add_child(dlg)
+	dlg.open(self)
 
 func _open_mask():
 	var picker := FileDialog.new()

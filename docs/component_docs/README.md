@@ -37,3 +37,6 @@
 - `pipeweaver.md` — PipeWeaver 管道工具
 - `surface_components.md` — Surface Component 编辑器插件
 - `shared_core.md` — 共享内核 pcg_shared
+
+### 地图导入
+- `map_import.md` — 顶视图地图导入与来源记录

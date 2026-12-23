@@ -19,7 +19,7 @@ static func encode(obj: Resource) -> Dictionary:
 	var data := {}
 	for key in fields(obj):
 		var v: Variant = obj.get(key)
-		if key=="handles" and v.is_empty():
+		if key in ["handles","map_data"] and v.is_empty():
 			continue
 		if CHILDREN.has(key):
 			data[key] = []
@@ -41,6 +41,8 @@ static func numbers(v: Variant,n: int) -> bool:
 
 static func decode(data: Variant, obj: Resource, depth := 0) -> bool:
 	var keys := fields(obj)
+	if obj is PCGBuildingPlan and data is Dictionary and not data.has("map_data"):
+		keys.erase("map_data")
 	if obj is PCGBuildingFootprint and data is Dictionary and not data.has("handles"):
 		keys.erase("handles")
 	if depth>2 or not data is Dictionary or not data.has_all(keys) or data.size()!=keys.size():
@@ -102,6 +104,8 @@ static func decode(data: Variant, obj: Resource, depth := 0) -> bool:
 	return true
 
 static func validate(plan: PCGBuildingPlan, catalog: PCGBuildingComponentCatalog) -> String:
+	if not preload("res://scripts/map_import/map_source.gd").valid_state(plan.map_data):
+		return "地图来源记录损坏"
 	var errors := plan.validation_errors()
 	var ids := {}
 	for f in plan.footprints:

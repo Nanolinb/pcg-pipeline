@@ -1,0 +1,80 @@
+extends SceneTree
+
+const Doc = preload("res://scripts/building/plan_document.gd")
+const ImportDialog = preload("res://scripts/map_import/map_panel.gd")
+const Source = preload("res://scripts/map_import/map_source.gd")
+const EXAMPLE = "res://assets/map_samples/factory.geojson"
+var failures := 0
+var checks := 0
+
+func _initialize():
+	call_deferred("run")
+
+func check(ok:bool,msg:String):
+	checks += 1
+	if not ok:
+		printerr("FAIL ",msg)
+		failures += 1
+
+func run():
+	var data = JSON.parse_string(FileAccess.get_file_as_string(EXAMPLE))
+	var ui = load("res://scenes/district_workbench.tscn").instantiate()
+	root.add_child(ui)
+	await process_frame
+	var initial := Doc.revision(ui.plan)
+	var count: int = ui.plan.footprints.size()
+	var panel := ImportDialog.new()
+	ui.add_child(panel)
+	panel.open(ui)
+	panel.load_data(data,"factory")
+	await process_frame
+	check(panel.result.added==4 and panel.result.plan.footprints.size()==count+4,"append")
+	check(Doc.revision(ui.plan)==initial,"side effect free")
+	if DisplayServer.get_name()!="headless":
+		await process_frame
+		RenderingServer.force_draw(true)
+		panel.get_texture().get_image().save_png(OS.get_environment("TMPDIR").path_join("map.png"))
+	panel.import_mode.select(1)
+	panel.select_all(false)
+	check(panel.get_ok_button().disabled,"empty selection")
+	panel.select_all(true)
+	var click := InputEventMouseButton.new()
+	click.position = panel.offset+Vector2(10,15)*panel.factor
+	click.button_index = MOUSE_BUTTON_LEFT
+	click.pressed = true
+	panel._input_map(click)
+	check(panel.result.added==3,"exclude by point")
+	panel._input_map(click)
+	panel.apply()
+	await process_frame
+	check(ui.plan.footprints.size()==4 and ui.plan.map_data.sources.size()==4,"replace")
+	check(ui.plan.footprints[1].floors==4,"source floors")
+	var revision := Doc.revision(ui.plan)
+	ui.session.undo()
+	check(Doc.revision(ui.plan)==initial,"undo restores bridge and original")
+	ui.session.redo()
+	check(Doc.revision(ui.plan)==revision,"redo")
+	var path := "user://test-map-%s.json" % Time.get_ticks_usec()
+	check(Doc.save(ui.plan,ui.catalog,path)=="","save")
+	var loaded := Doc.read(ui.catalog,path)
+	check(loaded.error=="" and Doc.revision(loaded.plan)==revision,"reload source state")
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(path))
+	var src := Source.new()
+	check(src.parse(data)=="","parse")
+	check(src.prepare(ui.plan,true,0).added==0,"duplicate")
+	var hole = data.features[1].duplicate(true)
+	hole.id = "court"
+	hole.geometry.coordinates.append([[12,-11],[17,-11],[17,-5],[12,-5],[12,-11]])
+	data.features.append(hole)
+	data.features.append({"geometry":{"type":"Polygon","coordinates":[[[0,0],[5,5],[5,0],[0,5],[0,0]]]}})
+	check(src.parse(data)=="" and src.pending.size()==2 and src.rows.size()==4,"hold invalid and court")
+	var mixed = src.prepare(ui.plan,false,0)
+	check(mixed.plan.map_data.pending.size()==2 and mixed.added==4,"preserve raw")
+	var geo = {"type":"FeatureCollection","features":[{"id":"test","geometry":{"type":"MultiPolygon","coordinates":[[[[112,30],[112.0002,30],[112.0002,30.0001],[112,30.0001],[112,30]]]]}}]}
+	check(src.parse(geo)=="" and src.rows.size()==1,"geographic multipolygon")
+	check(absf(src.project([112,30.0001]).y+11.132)<.005,"north and scale")
+	check(src.parse(null)!="","invalid")
+	ui.queue_free()
+	await process_frame
+	print("MAP_IMPORT: ","PASS" if failures==0 else "FAIL"," checks=",checks)
+	quit(0 if failures==0 else 1)

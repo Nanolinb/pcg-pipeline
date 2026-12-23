@@ -47,6 +47,7 @@ func snapshot() -> Dictionary:
 		skybridges.append(bridge.duplicate(true) if bridge != null else null)
 	return {
 		"master_seed": plan.master_seed, "terrain_slope": plan.terrain_slope,
+		"map_data": plan.map_data.duplicate(true),
 		"site": plan.site.duplicate(true), "briefs": plan.briefs.duplicate(true),
 		"bindings": plan.bindings.duplicate(true),
 		"footprints": footprints,
@@ -58,7 +59,7 @@ func snapshot() -> Dictionary:
 func restore(snapshot: Dictionary) -> void:
 	plan.master_seed = snapshot.get("master_seed",plan.master_seed)
 	plan.terrain_slope = _denormalized(snapshot.get("terrain_slope",plan.terrain_slope),plan.terrain_slope)
-	for key in ["site","briefs","bindings"]:
+	for key in ["site","briefs","bindings","map_data"]:
 		plan.set(key,snapshot.get(key,plan.get(key)).duplicate(true))
 	plan.footprints.clear()
 	for footprint in snapshot["footprints"]:

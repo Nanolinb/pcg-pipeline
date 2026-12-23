@@ -3,6 +3,7 @@ class_name PCGBuildingPlan
 extends Resource
 
 # The source layout stays separate from the hand-edited footprints.
+@export var map_data: Dictionary = {}
 @export var site: Dictionary = {}
 @export var briefs: Dictionary = {}
 @export var bindings: Dictionary = {}

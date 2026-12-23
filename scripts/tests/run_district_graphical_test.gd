@@ -28,6 +28,8 @@ func click(at: Vector2):
 	motion.position = at
 	motion.global_position = at
 	root.push_input(motion,true)
+	# A native mouse move delivered between synthetic down and up can cancel
+	# the button press. Dispatch both to the same viewport in one frame.
 	for pressed in [true,false]:
 		var event := InputEventMouseButton.new()
 		event.position = at
@@ -35,7 +37,6 @@ func click(at: Vector2):
 		event.button_index = MOUSE_BUTTON_LEFT
 		event.pressed = pressed
 		root.push_input(event,true)
-		await process_frame
 	await settle()
 
 func press(title: String):
