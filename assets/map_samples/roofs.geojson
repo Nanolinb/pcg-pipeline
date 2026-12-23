@@ -1,0 +1,8 @@
+{"type":"FeatureCollection","pcg_units":"m","features":[
+{"type":"Feature","id":"roof-flat","properties":{"name":"平顶","building":"office","num_floors":2,"floor_height":3,"roof:shape":"flat","roof:height":0,"pcg_space":"closed"},"geometry":{"type":"Polygon","coordinates":[[[-30,-17],[-14,-17],[-14,-4],[-30,-4],[-30,-17]]]}},
+{"type":"Feature","id":"roof-shed","properties":{"name":"单坡","building":"office","num_floors":2,"floor_height":3,"roof:shape":"shed","roof:height":4,"pcg_space":"closed"},"geometry":{"type":"Polygon","coordinates":[[[-8,-17],[8,-17],[8,-4],[-8,-4],[-8,-17]]]}},
+{"type":"Feature","id":"roof-gable","properties":{"name":"双坡阁楼","building":"office","num_floors":2,"floor_height":3,"roof:shape":"gable","roof:height":4,"pcg_space":"attic"},"geometry":{"type":"Polygon","coordinates":[[[14,-17],[30,-17],[30,-4],[14,-4],[14,-17]]]}},
+{"type":"Feature","id":"roof-hip","properties":{"name":"四坡","building":"office","num_floors":2,"floor_height":3,"roof:shape":"hip","roof:height":4,"pcg_space":"closed"},"geometry":{"type":"Polygon","coordinates":[[[-30,4],[-14,4],[-14,17],[-30,17],[-30,4]]]}},
+{"type":"Feature","id":"roof-saw","properties":{"name":"锯齿","building":"warehouse","num_floors":1,"floor_height":5,"roof:shape":"saw","roof:height":4,"pcg_space":"open"},"geometry":{"type":"Polygon","coordinates":[[[-8,4],[8,4],[8,17],[-8,17],[-8,4]]]}},
+{"type":"Feature","id":"roof-arch","properties":{"name":"机库","building":"warehouse","num_floors":1,"floor_height":5,"roof:shape":"arch","roof:height":4,"pcg_space":"open"},"geometry":{"type":"Polygon","coordinates":[[[14,4],[30,4],[30,17],[14,17],[14,4]]]}}
+]}

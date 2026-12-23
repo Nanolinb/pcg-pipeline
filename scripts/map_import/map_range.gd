@@ -81,7 +81,7 @@ func apply_region(poly:PackedVector2Array,subtract:bool,clip:bool):
 		panel.issues.text = "裁切 %d 栋 · 保留复杂或已编辑轮廓 %d 栋\n" % [clipped,rejected]+panel.issues.text
 
 func input(event) -> bool:
-	if tool.selected==0 or panel.src.rows.is_empty():
+	if tool.selected==0 or (panel.src.rows.is_empty() and panel.src.zones.is_empty()):
 		return false
 	if not event is InputEventMouseButton and not event is InputEventMouseMotion:
 		return false

@@ -29,6 +29,9 @@ func run():
 	panel.load_data(data,"factory")
 	await process_frame
 	check(panel.result.added==4 and panel.result.plan.footprints.size()==count+4,"append")
+	panel.preview_demand()
+	check("规格" in panel.notice.text and not panel.needs_sample(),"asset delta and provided heights")
+	panel.refresh()
 	check(Doc.revision(ui.plan)==initial,"side effect free")
 	if DisplayServer.get_name()!="headless":
 		await process_frame
@@ -42,6 +45,7 @@ func run():
 	sheet.save_png(image_path)
 	panel.photo.load_photo(ProjectSettings.globalize_path(image_path))
 	check(panel.src.rows.size()==2,"small and large buildings")
+	check(panel.needs_sample(),"prompt missing heights")
 	panel.photo.labels = [{"x":.22,"y":.3,"text":"6F"}]
 	panel.photo.width.value = 200
 	panel.photo.set_width()
@@ -190,6 +194,25 @@ func run():
 	dlg.apply()
 	await process_frame
 	check(ui.plan.footprints[0].roof.get("type")=="arch","arch UI commit")
+	var batch = ui.assets.forecast(ui.plan,ui.building_nodes,ui.catalog)
+	check(batch.error=="" and batch.procedural.area_m2.arch>0 and batch.procedural.zones>=2,"roof metrics")
+	var original_count:int = batch.instances
+	var original_node = ui.building_nodes[ui.plan.footprints[0].id]
+	var nearby = data.duplicate(true)
+	nearby.features = [nearby.features[3].duplicate(true)]
+	nearby.features[0].id = "neighbor"
+	for xy in nearby.features[0].geometry.coordinates[0]:
+		xy[0] += 60
+	src.parse(nearby)
+	var append = src.prepare(ui.plan,true,0)
+	check(append.added==1 and ui._replace_plan(append.plan,"append"),"neighbor commit")
+	check(ui.building_nodes[ui.plan.footprints[0].id]==original_node,"retain cached roof")
+	var appended_batch = ui.assets.forecast(ui.plan,ui.building_nodes,ui.catalog)
+	check(appended_batch.instances>original_count,"added demand")
+	var repeat = src.prepare(ui.plan,true,0,true)
+	check(repeat.updated+repeat.added==0 and Doc.revision(repeat.plan)==Doc.revision(ui.plan),"incremental idempotent")
+	ui.session.undo()
+	check(ui.assets.forecast(ui.plan,ui.building_nodes,ui.catalog).instances==original_count,"undo demand")
 	check(Doc.save(ui.plan,ui.catalog,path)=="" and Doc.revision(Doc.read(ui.catalog,path).plan)==Doc.revision(ui.plan),"roof persistence")
 	DirAccess.remove_absolute(ProjectSettings.globalize_path(path))
 	ui.session.undo()
@@ -222,6 +245,27 @@ func run():
 	a.interior_design.erase("levels")
 	a.roof.rise = 1.8
 	check(not a.validation_errors().is_empty(),"no solution blocks")
+	var gallery = JSON.parse_string(FileAccess.get_file_as_string("res://assets/map_samples/roofs.geojson"))
+	src.parse(gallery)
+	var roofs = src.prepare(ui.plan,false,0)
+	check(roofs.added==6 and ui._replace_plan(roofs.plan,"六类屋顶示例"),"gallery "+str(roofs.issues))
+	var totals = ui.assets.forecast(ui.plan,ui.building_nodes,ui.catalog)
+	check(totals.procedural.area_m2.size()==6 and totals.procedural.attic_slabs==1,"six categories + one attic")
+	var edited = ui.plan.duplicate(true)
+	edited.footprints[-1].roof.rise = 5.
+	gallery.features[-1].properties["roof:height"] = 6.
+	src.parse(gallery)
+	var protected = src.prepare(edited,true,0,true)
+	check(protected.updated==0 and protected.plan.footprints[-1].roof.rise==5,"roof protection")
+	if DisplayServer.get_name()!="headless":
+		ui.camera_distance = 96.
+		ui.camera_yaw = -.17
+		ui.camera_pitch = .66
+		ui._update_camera()
+		await process_frame
+		await process_frame
+		RenderingServer.force_draw(true)
+		root.get_texture().get_image().save_png(OS.get_environment("TMPDIR").path_join("gallery.png"))
 	var geo = {"type":"FeatureCollection","features":[{"id":"test","geometry":{"type":"MultiPolygon","coordinates":[[[[112,30],[112.0002,30],[112.0002,30.0001],[112,30.0001],[112,30]]]]}}]}
 	check(src.parse(geo)=="" and src.rows.size()==1,"geographic multipolygon")
 	check(absf(src.project([112,30.0001]).y+11.132)<.005,"north and scale")

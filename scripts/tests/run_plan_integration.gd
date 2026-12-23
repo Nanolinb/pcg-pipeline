@@ -254,6 +254,10 @@ func assets():
 	DirAccess.remove_absolute(ProjectSettings.globalize_path(tmp.path_join(loaded.mesh_files.lod1)))
 	check(mgr.preview(ui.plan,ui.building_nodes,ui.catalog,current.revision,request).error!="" and ui.plan.bindings==snapshot and ui.building_root.find_children("Published","MeshInstance3D",true,false).size()==live,"missing LOD leaves previous display intact")
 
+	for building in ui.building_nodes.values():
+		mgr.display(ui.plan,building,ui.catalog)
+	check(ui.plan.bindings==snapshot and ui.building_root.find_children("Published","MeshInstance3D",true,false).is_empty(),"missing LOD returns to whitebox on refresh")
+
 func pointer(a: Vector2,b: Vector2,shift := false):
 	var start: Vector2 = ui.plan_editor.global_position+ui.plan_editor.world_to_screen(a)
 	var end: Vector2 = ui.plan_editor.global_position+ui.plan_editor.world_to_screen(b)

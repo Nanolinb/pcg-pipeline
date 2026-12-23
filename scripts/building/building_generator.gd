@@ -8,6 +8,23 @@ const MeshFactory = preload("res://scripts/building/building_mesh_factory.gd")
 const MeshBuildUtil = preload("res://addons/pcg_shared/mesh_build_util.gd")
 const InteriorGenerator = preload("res://scripts/building/building_interior_generator.gd")
 
+# Keep the exact facade queries, including rejected placements. A neighbor
+# moving within the broad phase need not invalidate a single slot.
+var _queries := []
+
+func obstacles_changed(root:Node3D,id:StringName,nearby:Array) -> bool:
+	if not root.has_meta("facade_queries"):
+		return true
+	for pair in root.get_meta("facade_queries"):
+		if _hits_obstacles(pair[0],id,nearby)!=pair[1]:
+			return true
+	return false
+
+func _test_obstacle(bounds:AABB,id:StringName,obstacles:Array) -> bool:
+	var blocked := _hits_obstacles(bounds,id,obstacles)
+	_queries.append([bounds,blocked])
+	return blocked
+
 func build_plan(plan: PCGBuildingPlan, catalog: PCGBuildingComponentCatalog) -> Dictionary:
 	var errors := plan.validation_errors()
 	for footprint in plan.footprints:
@@ -137,6 +154,7 @@ func _build_single(footprint: PCGBuildingFootprint, master_seed: String,
 	var polygon := footprint.normalized_polygon()
 	var height := footprint.height()
 	var pitched := Roof.pitched(footprint.roof)
+	_queries = []
 	var base_elevation := _base_elevation(polygon, terrain)
 	footprint.ground_elevation = base_elevation
 	var root := Node3D.new()
@@ -383,6 +401,7 @@ func _build_single(footprint: PCGBuildingFootprint, master_seed: String,
 	root.set_meta("wall_panel_fused", footprint.wall_panels_fused)
 	root.set_meta("wall_panel_summary", PCGWallPanelLayout.kind_summary(layout["panels"]))
 	var wall_panels_node: Node3D = null
+	root.set_meta("facade_queries",_queries)
 	root.set_meta("component_count", count)
 	var wall_triangles := int(root.get_meta("shell_cap_triangles"))
 	if body == null:
@@ -550,7 +569,7 @@ func _choose_entrance(polygon: PackedVector2Array, door: PCGBuildingComponentDef
 			var bounds := _component_bounds(door, transform, Vector3.ONE, base_elevation)
 			if not _corner_clearance(polygon, edge_index, t, door):
 				continue
-			if _hits_obstacles(bounds, building_id, obstacles):
+			if _test_obstacle(bounds, building_id, obstacles):
 				continue
 			if length > best_length + 0.0001:
 				best_length = length
@@ -581,7 +600,7 @@ func _add_facade_component(parent: Node3D, definition: PCGBuildingComponentDefin
 		if padded.intersects(record["bounds"]):
 			diagnostics["rejected"] += 1
 			return 0
-	if _hits_obstacles(bounds, building_id, obstacles):
+	if _test_obstacle(bounds, building_id, obstacles):
 		diagnostics["rejected"] += 1
 		return 0
 	var placed := _add_component(parent, definition, transform, component_scale, building_id)

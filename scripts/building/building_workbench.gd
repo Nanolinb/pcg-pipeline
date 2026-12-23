@@ -708,6 +708,50 @@ func _add_hint(parent: VBoxContainer, text: String) -> void:
 	label.add_theme_color_override("font_color", Color("91acb5"))
 	parent.add_child(label)
 
+# Facade meshes are anchored 25 mm outside an edge, with scale <= 1.
+# A conservative band from their actual bounds avoids testing every distant
+# footprint at every window while retaining exact polygon tests nearby.
+func _neighbors(layout:PCGBuildingPlan) -> Dictionary:
+	var radius := 0.
+	for definition in catalog.definitions:
+		var box := definition.get_mesh().get_aabb()
+		var extent := box.position.abs().max(box.end.abs())
+		radius = maxf(radius,Vector2(extent.x,extent.z).length()+.026)
+	var bounds := {}
+	var result := {}
+	for f in layout.footprints:
+		bounds[f.id] = _polygon_bounds(f.normalized_polygon())
+		result[f.id] = []
+	var sorted := layout.footprints.duplicate()
+	sorted.sort_custom(func(a,b):return bounds[a.id].position.x<bounds[b.id].position.x)
+	for i in sorted.size():
+		var f = sorted[i]
+		var band:Rect2 = bounds[f.id].grow(radius)
+		for j in range(i+1,sorted.size()):
+			var other = sorted[j]
+			if bounds[other.id].position.x>band.end.x: break
+			if band.intersects(bounds[other.id],true):
+				result[f.id].append(other)
+				result[other.id].append(f)
+	return result
+
+func _nearby_key(list:Array) -> String:
+	var shapes := []
+	for f in list:
+		shapes.append([String(f.id),Array(f.normalized_polygon()),f.height()])
+	return str(shapes).sha256_text()
+
+# Trim draw calls in large overview views only. Mesh data, bindings,
+# collision and the inspector stay available at all distances.
+func _overview_detail(building:Node3D) -> void:
+	var distance := 180. if plan.footprints.size()>=100 else 0.
+	if building.get_meta("detail_distance",0.)==distance: return
+	building.set_meta("detail_distance",distance)
+	for group_name in ["StandardComponents","InteriorStructure"]:
+		for group in building.find_children(group_name,"Node3D",true,false):
+			for mesh in group.find_children("*","MeshInstance3D",true,false):
+				mesh.visibility_range_end = distance
+
 func _sync_plan() -> bool:
 	var errors := plan.validation_errors()
 	errors.append_array(catalog.errors)
@@ -715,18 +759,17 @@ func _sync_plan() -> bool:
 		status_label.text = "生成已停止：%s" % "; ".join(errors)
 		return false
 	var valid: Dictionary = {}
+	var nearby := _neighbors(plan)
 	for footprint in plan.footprints:
 		valid[footprint.id] = true
-		var signature := PCGCanonicalSerializer.hash_document(plan.facade_signature_for(footprint.id))
-		if not building_nodes.has(footprint.id):
-			if not _rebuild_building(footprint.id):
+		var cached:Node3D = building_nodes.get(footprint.id)
+		if not _can_reuse(cached,footprint,plan,nearby[footprint.id]):
+			if not _rebuild_building(footprint.id,nearby):
 				return false
-		elif building_nodes[footprint.id].get_meta("semantic_digest", "") != signature \
-				or building_nodes[footprint.id].get_meta("seed_source","")!=plan.seed_for(footprint) \
-				or building_nodes[footprint.id].get_meta("wall_color")!=footprint.wall_color:
-			if not _rebuild_building(footprint.id):
-				return false
+		else:
+			cached.set_meta("nearby",_nearby_key(nearby[footprint.id]))
 	for id in building_nodes.keys():
+		_overview_detail(building_nodes[id])
 		if not valid.has(id):
 			var node: Node3D = building_nodes[id]
 			building_root.remove_child(node)
@@ -742,14 +785,16 @@ func _sync_plan() -> bool:
 	floor_tools.refresh()
 	return true
 
-func _rebuild_building(id: StringName) -> bool:
+func _rebuild_building(id: StringName, nearby := {}) -> bool:
 	if id == _interior_preview_id:
 		_exit_interior_preview()
 	var footprint := plan.get_footprint(id)
 	if footprint == null:
 		return false
+	if nearby.is_empty():
+		nearby = _neighbors(plan)
 	var result := generator.build_building(footprint, plan.seed_for(footprint), catalog,
-		plan.footprints, plan.facade_exclusions_for(id), plan, plan.connectors_for_building(id))
+		nearby[id], plan.facade_exclusions_for(id), plan, plan.connectors_for_building(id))
 	if not result["errors"].is_empty():
 		status_label.text = "保留上一份有效网格：%s" % "; ".join(result["errors"])
 		return false
@@ -762,7 +807,9 @@ func _rebuild_building(id: StringName) -> bool:
 	building_nodes[id] = building
 	if not attachment_button.button_pressed:
 		_set_attachment_visibility(building,false)
+	_overview_detail(building)
 	building.set_meta("seed_source",plan.seed_for(footprint))
+	building.set_meta("nearby",_nearby_key(nearby[id]))
 	building.set_meta("wall_color",footprint.wall_color)
 	if not plan.bindings.is_empty():
 		assets.display(plan,building,catalog)
@@ -1469,7 +1516,9 @@ func _update_inspector() -> void:
 			footprint.id, footprint.fused_sections.size(), footprint.height(),
 			"\n".join(sections), rule % footprint.minimum_floors()]
 	else:
-		selected_label.text = "%s · %.2f m 高" % [footprint.id, footprint.height()+preload("res://scripts/building/roof.gd").rise(footprint.roof)]
+		var source:Dictionary = plan.map_data.get("sources",{}).get(String(footprint.id),{})
+		var display_name := str(source.get("properties",{}).get("name",source.get("key",footprint.id)))
+		selected_label.text = "%s · %.2f m 高" % [display_name.left(21), footprint.height()+preload("res://scripts/building/roof.gd").rise(footprint.roof)]
 	if detail_selected_label != null:
 		detail_selected_label.text = selected_label.text
 	floors_spin.set_value_no_signal(footprint.floors)
@@ -1513,6 +1562,8 @@ func _update_stats() -> void:
 	stats_label.text = "%d 个面岛 / 建筑\n%d 个标准组件实例\n%d 条廊桥 · %d 个交叉合并结构\n%d 块派生墙板 · %d 栋分板显示\n约 %d 个三角形（含实例）" % [
 		building_nodes.size(), components, bridges, junctions, wall_panels,
 		panel_preview_buildings, triangles]
+	if building_nodes.size()>=100:
+		stats_label.text += "\n远景简化 · 180 m 内显示室内和附着"
 
 func _on_building_move_started(id: StringName) -> void:
 	if not plan_editor.selected_ids.has(id):
@@ -2144,7 +2195,7 @@ func _unhandled_input(event: InputEvent) -> void:
 			camera_distance = maxf(7.0, camera_distance * 0.9)
 			_update_camera()
 		elif event.button_index == MOUSE_BUTTON_WHEEL_DOWN and event.pressed:
-			camera_distance = minf(500.0, camera_distance * 1.1)
+			camera_distance = minf(maxf(500.0,camera.far*.6), camera_distance * 1.1)
 			_update_camera()
 	elif event is InputEventMouseMotion and not _main_drag.is_empty():
 		_drag_main(event.position)
@@ -2326,14 +2377,23 @@ func _read_plan():
 	assets.scan()
 	_replace_plan(result.plan,"读取方案")
 
+func _can_reuse(cached:Node3D,f:PCGBuildingFootprint,next:PCGBuildingPlan,nearby:Array) -> bool:
+	return cached!=null and (cached.get_meta("nearby","")==_nearby_key(nearby) or not generator.obstacles_changed(cached,f.id,nearby)) \
+		and cached.get_meta("semantic_digest","")==PCGCanonicalSerializer.hash_document(next.facade_signature_for(f.id)) \
+		and cached.get_meta("seed_source","")==next.seed_for(f) and cached.get_meta("wall_color")==f.wall_color
+
 func _replace_plan(next: PCGBuildingPlan,label: String) -> bool:
 	var problem := Doc.validate(next,catalog)
 	if problem!="":
 		status_label.text = problem
 		return false
 	# Verify actual mesh construction off-tree before changing the shared session.
+	var nearby := _neighbors(next)
 	for f in next.footprints:
-		var result := generator.build_building(f,next.seed_for(f),catalog,next.footprints,
+		var cached:Node3D = building_nodes.get(f.id)
+		if _can_reuse(cached,f,next,nearby[f.id]):
+			continue
+		var result := generator.build_building(f,next.seed_for(f),catalog,nearby[f.id],
 			next.facade_exclusions_for(f.id),next,next.connectors_for_building(f.id))
 		if not result.errors.is_empty():
 			status_label.text = " / ".join(result.errors)
@@ -2357,6 +2417,7 @@ func _frame_plan():
 	var center := bounds.get_center()
 	camera_target = Vector3(center.x,3.8,center.y)
 	camera_distance = maxf(21,bounds.size.length()*1.5)
+	camera.far = maxf(2000.,camera_distance*2.)
 	camera_pitch = .86
 	camera_yaw = -.32
 	plan_editor.fit_to_content()

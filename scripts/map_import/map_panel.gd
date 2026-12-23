@@ -10,6 +10,7 @@ var revision := ""
 var result := {}
 var import_mode := OptionButton.new()
 var policy := OptionButton.new()
+var sample_confirmed := false
 var sample := OptionButton.new()
 var preview := Control.new()
 var notice := Label.new()
@@ -68,6 +69,9 @@ func open(editor):
 	button("试用工业街区示例",func():
 		import_mode.select(1)
 		load_data(JSON.parse_string(FileAccess.get_file_as_string("res://assets/map_samples/factory.geojson")),"示例 · 机库 / 办公 / 车间 / 住宅"))
+	button("试用六类屋顶示例",func():
+		import_mode.select(1)
+		load_data(JSON.parse_string(FileAccess.get_file_as_string("res://assets/map_samples/roofs.geojson")),"示例 · 六类屋面与阁楼"))
 	filename.text = "支持 WGS84 经纬度与本地米制样例"
 	filename.clip_text = true
 	sidebar.add_child(filename)
@@ -80,7 +84,9 @@ func open(editor):
 	for t in ["住宅街区","办公街区","工业车间","仓储区"]:
 		sample.add_item("缺失参数按 · "+t+" 补全")
 	sidebar.add_child(sample)
-	sample.item_selected.connect(func(_i): grow(false))
+	sample.item_selected.connect(func(_i):
+		sample_confirmed = true
+		grow(false))
 	for title_text in ["建议后逐栋确认","仅指定生长区","自动补全未知区"]:
 		policy.add_item(title_text)
 	policy.select(clampi(ui.plan.map_data.get("policy",0),0,2))
@@ -89,6 +95,7 @@ func open(editor):
 	notice.add_theme_color_override("font_color",Color("8ee9d0"))
 	notice.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	sidebar.add_child(notice)
+	button("预估资产变化",preview_demand)
 	issues.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	sidebar.add_child(issues)
 	button("全部选中",func(): select_all(true))
@@ -127,6 +134,7 @@ func load_data(data,tag:String,from_photo:=false):
 		photo.reset()
 	if not is_instance_valid(ui):
 		return
+	sample_confirmed = false
 	raw = data
 	filename.text = tag
 	var issue := src.parse(data,ui.plan.map_data.get("origin",[]),tag)
@@ -157,6 +165,8 @@ func fit():
 		points.append_array(photo.transform*PackedVector2Array([Vector2.ZERO,dim,Vector2(dim.x,0),Vector2(0,dim.y)]))
 	for row in src.rows:
 		points.append_array(row.poly)
+	for zone in src.zones:
+		points.append_array(zone)
 	bounds = Rect2()
 	if points.size():
 		bounds = Rect2(points[0],Vector2.ZERO)
@@ -179,7 +189,82 @@ func refresh():
 	preview.queue_redraw()
 	overlay.queue_redraw()
 
+func preview_demand():
+	if result.is_empty() or result.added+result.updated==0 or Doc.revision(ui.plan)!=revision:
+		notice.text = "请先选中待导入建筑，并确认当前方案未变化"
+		return
+	var next:PCGBuildingPlan = result.plan.duplicate(true)
+	var issue := Doc.validate(next,ui.catalog)
+	if issue!="":
+		notice.text = issue
+		return
+	var neighbors:Dictionary = ui._neighbors(next)
+	var roots := {}
+	var temporary := []
+	for f in next.footprints:
+		var cached:Node3D = ui.building_nodes.get(f.id)
+		if ui._can_reuse(cached,f,next,neighbors[f.id]):
+			roots[f.id] = cached
+			continue
+		var built:Dictionary = ui.generator.build_building(f,next.seed_for(f),ui.catalog,neighbors[f.id],
+			next.facade_exclusions_for(f.id),next,next.connectors_for_building(f.id))
+		if not built.errors.is_empty():
+			notice.text = " / ".join(built.errors)
+			break
+		roots[f.id] = built.root
+		temporary.append(built.root)
+	if roots.size()==next.footprints.size():
+		var before:Dictionary = ui.assets.forecast(ui.plan,ui.building_nodes,ui.catalog)
+		var after:Dictionary = ui.assets.forecast(next,roots,ui.catalog)
+		if before.error=="" and after.error=="":
+			var area := 0.
+			for n in after.procedural.area_m2.values(): area += n
+			var changed := {}
+			for row in before.requirements:
+				changed[row.key] = [row.title,-row.slots.size()]
+			for row in after.requirements:
+				if not changed.has(row.key): changed[row.key] = [row.title,0]
+				changed[row.key][1] += row.slots.size()
+			var delta := PackedStringArray()
+			for item in changed.values():
+				if item[1]!=0: delta.append("%s  %+d" % item)
+			notice.text = "构件 %d → %d · 规格 %d → %d\n屋面 %.1f m² · 阁楼板 %d" % [before.instances,after.instances,before.requirements.size(),after.requirements.size(),area,after.procedural.attic_slabs]
+			issues.text = "按规格比较 · 未创建任务\n"+"\n".join(delta)+"\n"+"\n".join(result.issues)
+		else:
+			notice.text = before.error+after.error
+	for node in temporary: node.free()
+
+func needs_sample() -> bool:
+	for row in src.rows:
+		if row.selected and not row.get("estimate",false):
+			var p:Dictionary = row.props
+			if src.number(p.get("num_floors",p.get("levels",p.get("building:levels",0))))<=0 and src.number(p.get("height",0))<=0 and src.number(p.get("eave_height",0))<=0:
+				return true
+	return false
+
 func apply():
+	if not sample_confirmed and needs_sample():
+		var prompt := ConfirmationDialog.new()
+		prompt.title = "部分建筑缺少高度，采用哪类街区？"
+		prompt.ok_button_text = "更新预览"
+		prompt.get_cancel_button().text = "返回"
+		var options := OptionButton.new()
+		for i in sample.item_count:
+			options.add_item(sample.get_item_text(i))
+		options.select(sample.selected)
+		prompt.add_child(options)
+		prompt.confirmed.connect(func():
+			sample_confirmed = true
+			sample.select(options.selected)
+			grow(false))
+		prompt.visibility_changed.connect(func():
+			if not prompt.visible: prompt.queue_free())
+		add_child(prompt)
+		prompt.popup_centered(Vector2i(410,120))
+		return
+	commit_preview()
+
+func commit_preview():
 	if result.is_empty() or result.added+result.updated==0:
 		return
 	if Doc.revision(ui.plan)!=revision:
@@ -195,7 +280,7 @@ func _draw_map(canvas:Control):
 		return
 	var size2 := canvas.size
 	canvas.draw_rect(Rect2(Vector2.ZERO,size2),Color("13242c"))
-	if src.rows.is_empty():
+	if src.rows.is_empty() and src.zones.is_empty():
 		canvas.draw_string(ThemeDB.fallback_font,Vector2(30,60),"选择地图文件，预览建筑轮廓",HORIZONTAL_ALIGNMENT_LEFT,-1,17,Color("b3c9d2"))
 		return
 	var k := maxf(.001,minf((size2.x-48)/maxf(bounds.size.x,1),(size2.y-70)/maxf(bounds.size.y,1)))
@@ -207,12 +292,17 @@ func _draw_map(canvas:Control):
 		offset = o
 		factor = k
 	photo.draw(canvas,Transform2D(Vector2(k,0),Vector2(0,k),o))
+	var tf := Transform2D(Vector2(k,0),Vector2(0,k),o)
+	for zone in src.zones:
+		canvas.draw_colored_polygon(tf*zone,Color("529c772f"))
+	for zone in src.excluded:
+		canvas.draw_colored_polygon(tf*zone,Color("d763484a"))
 	for row in src.rows:
 		var poly := PackedVector2Array()
 		for p in row.poly:
 			poly.append(o+p*k)
 		var f = src.footprint(row,sample.selected)
-		var valid:bool = f!=null and f.validation_errors().is_empty()
+		var valid:bool = f!=null and f.validation_errors().is_empty() and (f.is_fused() or src.shell_fits(f))
 		var tone := Color("6adeca") if row.selected else Color("71818c")
 		if row.get("estimate",false):
 			tone = Color("ffbb69") if row.selected else Color("b09163")

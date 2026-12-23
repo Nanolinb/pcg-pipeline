@@ -27,7 +27,7 @@ static func valid_state(d: Dictionary) -> bool:
 		return false
 	for key in d.sources:
 		var record = d.sources[key]
-		if not record is Dictionary or not record.get("key") is String or not record.get("baseline") is Dictionary or not record.get("locks",[]) is Array:
+		if not record is Dictionary or not record.get("properties",{}) is Dictionary or not record.get("key") is String or not record.get("baseline") is Dictionary or not record.get("locks",[]) is Array:
 			return false
 	return true
 
@@ -143,8 +143,11 @@ func footprint(row:Dictionary, sample:int):
 	var total := number(p.get("height",0))
 	var form = p.get("roof:shape",p.get("roof_shape",""))
 	var kind_roof = {"gabled":"gable","hipped":"hip","skillion":"shed","round":"arch","sawtooth":"saw"}.get(form,form)
-	if kind_roof in preload("res://scripts/building/roof.gd").TYPES:
-		f.roof = {"type":kind_roof,"rise":number(p.get("roof:height",p.get("roof_height",3.)))}
+	const Roof = preload("res://scripts/building/roof.gd")
+	if kind_roof=="flat":
+		f.roof = {"type":"flat"}
+	elif kind_roof in Roof.TYPES:
+		f.roof = {"type":kind_roof,"space":p.get("pcg_space",Roof.default_space(f)),"rise":number(p.get("roof:height",p.get("roof_height",3.)))}
 	if body==0 and total>0:
 		body = total-preload("res://scripts/building/roof.gd").rise(f.roof) if not f.roof.is_empty() else total-number(p.get("roof:height",p.get("roof_height",0)))
 	if n==0:
@@ -156,6 +159,11 @@ func footprint(row:Dictionary, sample:int):
 	if not row.holes.is_empty() and not preload("res://scripts/map_import/courtyard.gd").divide(f,row.holes[0]):
 		return null
 	return f
+
+static func shell_fits(f) -> bool:
+	var polygon:PackedVector2Array = f.normalized_polygon()
+	var inner := Geometry2D.offset_polygon(polygon,-.18,Geometry2D.JOIN_MITER)
+	return inner.size()==1 and inner[0].size()==polygon.size() and absf(PCGBuildingFootprint.signed_area(inner[0]))>=.05
 
 func prepare(plan:PCGBuildingPlan, append:bool, sample:int, update:=false) -> Dictionary:
 	var next := plan.duplicate(true) as PCGBuildingPlan if append else PCGBuildingPlan.new()
@@ -175,7 +183,13 @@ func prepare(plan:PCGBuildingPlan, append:bool, sample:int, update:=false) -> Di
 		if not row.selected:
 			continue
 		var f = footprint(row,sample)
-		if f==null or not f.validation_errors().is_empty():
+		var valid:bool = f!=null and f.validation_errors().is_empty()
+		if valid:
+			for wing in f.fused_sections if f.is_fused() else [f]:
+				if not shell_fits(wing):
+					valid = false
+					break
+		if not valid:
 			issues.append(row.key+" · 轮廓或高度待核对")
 			var draft := {"key":row.key,"geometry":row.rings,"properties":row.props,"source":source}
 			if not draft in d.pending:
@@ -231,10 +245,15 @@ static func merge_row(plan,current,incoming,row,record,issues,barriers) -> bool:
 			linked = true
 	var candidate = current.duplicate(true)
 	for key in new:
+		if key=="roof" and before.roof!=record.baseline.get("roof",{}) and not same(before.roof,new.roof) and provided.roof:
+			issues.append(row.key+" · 保留手动屋顶")
+			continue
 		if not provided[key] or same(before[key],new[key]):
 			continue
 		var protect:bool = current.is_fused() or incoming.is_fused() or key in locks or not same(before[key],record.baseline.get(key))
-		if key=="polygon" and (not current.handles.is_empty() or current.interior_design!=preload("res://scripts/building/interior_routes.gd").DEFAULT):
+		var interior:Dictionary = current.interior_design
+		var drawn:bool = not interior.stairs.is_empty() or not interior.halls.is_empty() or not interior.get("walls",[]).is_empty() or not interior.get("levels",{}).is_empty()
+		if key=="polygon" and (not current.handles.is_empty() or drawn):
 			protect = true
 		if key=="polygon":
 			for block in barriers:
@@ -253,7 +272,8 @@ static func merge_row(plan,current,incoming,row,record,issues,barriers) -> bool:
 		changed.append(key)
 	if changed.is_empty():
 		return false
-	if not candidate.validation_errors().is_empty() or (has_height and absf(candidate.height()-incoming.height())>.05):
+	var total_conflict:bool = p.has("height") and absf(candidate.height()+preload("res://scripts/building/roof.gd").rise(candidate.roof)-number(p.height))>.05
+	if not candidate.validation_errors().is_empty() or not shell_fits(candidate) or total_conflict or (has_height and absf(candidate.height()-incoming.height())>.05):
 		issues.append(row.key+" · 与已有楼层冲突，保留原方案")
 		return false
 	plan.footprints[plan.footprints.find(current)] = candidate

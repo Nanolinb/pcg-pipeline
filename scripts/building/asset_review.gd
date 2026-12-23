@@ -7,6 +7,7 @@ var table := Tree.new()
 var scope := OptionButton.new()
 var family := OptionButton.new()
 var brief := LineEdit.new()
+var generated := Label.new()
 var summary := Label.new()
 var info := Label.new()
 var options := OptionButton.new()
@@ -48,6 +49,10 @@ func _ready():
 	_button(top,"刷新库存",refresh)
 	_button(top,"导出需求",_export)
 	_button(top,"缺项转 L0 草案",_prepare_tasks)
+	generated.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	generated.custom_minimum_size.y = 46
+	generated.modulate = Color("adcad5")
+	box.add_child(generated)
 	var hint := Label.new()
 	hint.text = "按楼栋和构件族填写美术要求。更具体的要求优先，已有版本保持固定。"
 	box.add_child(hint)
@@ -91,14 +96,25 @@ func _ready():
 
 func refresh():
 	editor.assets.scan()
+	for building in editor.building_nodes.values():
+		editor.assets.display(editor.plan,building,editor.catalog)
 	batch = editor.assets.forecast(editor.plan,editor.building_nodes,editor.catalog)
 	table.clear()
 	options.clear()
 	selected = -1
+	generated.text = ""
 	if batch.error!="":
+		summary.text = "统计待刷新"
 		info.text = batch.error
 		return
 	summary.text = "%d 实例   /   %d 规格   /   %d 缺项" % [batch.instances,batch.requirements.size(),batch.drafts.size()]
+	const Roof = preload("res://scripts/building/roof.gd")
+	var t:Dictionary = batch.procedural
+	var areas := PackedStringArray()
+	for i in Roof.TYPES.size():
+		if t.area_m2.has(Roof.TYPES[i]):
+			areas.append("%s %.1f m²" % [Roof.LABELS[i],t.area_m2[Roof.TYPES[i]]])
+	generated.text = "程序生成   屋面 %d 区（%s）  ·  楼板 %d 块（含阁楼 %d）  ·  跨翼楼梯 %d 段\n未计入构件需求   %s" % [t.zones,"，".join(areas),t.slabs,t.attic_slabs,t.cross_wing,"、".join(batch.excluded)]
 	var root := table.create_item()
 	var seen := {}
 	var old: Variant = family.get_selected_metadata() if family.selected>=0 else "*"

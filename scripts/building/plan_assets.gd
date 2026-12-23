@@ -91,13 +91,36 @@ static func fits(asset: PCGStandardAsset,task: PCGAssetTask,bounds: Array) -> bo
 			return false
 	return true
 
+# Measured on committed geometry. Procedural surfaces never become inventory slots.
+static func measure(root:Node3D,f,totals:Dictionary):
+	if root.has_node("RoofSurface"):
+		var mesh := root.get_node("RoofSurface")
+		var key := String(mesh.get_meta("roof_kind"))
+		totals.area_m2[key] = totals.area_m2.get(key,0.)+float(mesh.get_meta("roof_area"))
+		totals.zones += int(mesh.get_meta("roof_zones"))
+	elif not f.is_fused() and not preload("res://scripts/building/roof.gd").pitched(f.roof):
+		totals.area_m2.flat = totals.area_m2.get("flat",0.)+absf(PCGBuildingFootprint.signed_area(f.normalized_polygon()))
+		totals.zones += 1
+	if root.has_node("Sections"):
+		for i in f.fused_sections.size():
+			measure(root.get_node("Sections").get_child(i),f.fused_sections[i],totals)
+	if root.has_node("InteriorStructure"):
+		for part in root.get_node("InteriorStructure").get_children():
+			match String(part.get_meta("structure_kind","")):
+				"floor_steps": totals.cross_wing += 1
+				"floor_slab":
+					totals.slabs += 1
+					if part.get_meta("attic",false): totals.attic_slabs += 1
+
 func forecast(plan: PCGBuildingPlan,roots: Dictionary,catalog: PCGBuildingComponentCatalog) -> Dictionary:
 	var groups := {}
+	var totals := {"area_m2":{},"zones":0,"slabs":0,"attic_slabs":0,"cross_wing":0}
 	var anchors := {}
 	var count := 0
 	for f in plan.footprints:
 		if not roots.has(f.id) or roots[f.id].get_meta("semantic_digest")!=PCGCanonicalSerializer.hash_document(plan.facade_signature_for(f.id)):
 			return {"error":"请先修复过期的建筑白盒 "+String(f.id)}
+		measure(roots[f.id],f,totals)
 		var owner := String(f.id)
 		for slot in Demand.collect({"root":roots[f.id]},catalog,anchors):
 			var bounds := []
@@ -118,7 +141,7 @@ func forecast(plan: PCGBuildingPlan,roots: Dictionary,catalog: PCGBuildingCompon
 			if plan.bindings.has(slot.id):
 				row.pinned += 1
 			count += 1
-	var batch := {"schema":1,"revision":Doc.revision(plan),
+	var batch := {"schema":1,"procedural":totals,"excluded":["道路与路边设施","独立管线","未确认地图候选"],"revision":Doc.revision(plan),
 		"requirements":groups.values(),"instances":count,"drafts":[],"errors":[],"notices":demand.notices,"error":""}
 	batch.requirements.sort_custom(func(a,b): return a.slots.size()>b.slots.size() if a.slots.size()!=b.slots.size() else a.key<b.key)
 	for row in batch.requirements:
