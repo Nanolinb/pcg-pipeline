@@ -1,0 +1,130 @@
+extends RefCounted
+var blocks := []
+var trace := PackedVector2Array()
+var tool := OptionButton.new()
+var start := Vector2.ZERO
+var marking := false
+var active := false
+var panel
+var areas := []
+
+func setup(host):
+	panel = host
+	for text in ["逐栋选择","矩形框选","多边形 · 双击结束","连续点选道路街区","裁切到矩形"]:
+		tool.add_item(text)
+	panel.sidebar.add_child(tool)
+	tool.item_selected.connect(func(_index): clear_trace())
+	panel.button("重置范围与裁切",func(): panel.load_data(panel.raw,panel.filename.text))
+
+func clear_trace():
+	trace.clear()
+	marking = false
+	panel.preview.queue_redraw()
+
+func reset(data):
+	blocks.clear()
+	areas.clear()
+	active = false
+	clear_trace()
+	tool.select(0)
+	if not data is Dictionary or not data.get("blocks") is Array:
+		return
+	for ring in data.blocks:
+		if not ring is Array or ring.size()<3:
+			continue
+		var poly := PackedVector2Array()
+		for p in ring:
+			if not panel.src.pair(p) or (not panel.src.local and panel.src.origin.is_empty()):
+				poly.clear()
+				break
+			poly.append(panel.src.project(p))
+		if poly.size()>=3:
+			blocks.append(poly)
+
+func apply_region(poly:PackedVector2Array,subtract:bool,clip:bool):
+	if Geometry2D.triangulate_polygon(poly).is_empty():
+		panel.notice.text = "选区无效，请重新圈选"
+		return
+	var rejected := 0
+	var clipped := 0
+	for row in panel.src.rows:
+		if not active and not subtract and not clip:
+			row.selected = false
+		var pieces := Geometry2D.intersect_polygons(row.poly,poly)
+		if pieces.is_empty():
+			continue
+		if clip:
+			if not row.selected:
+				continue
+			if pieces.size()!=1 or not row.holes.is_empty() or panel.ui.plan.map_data.get("sources",{}).has("map_"+row.key.sha256_text().left(16)):
+				rejected += 1
+				continue
+			var candidate:Dictionary = row.duplicate(true)
+			candidate.poly = pieces[0]
+			var f = panel.src.footprint(candidate,panel.sample.selected)
+			if not f or not f.validation_errors().is_empty() or not f.interior_design.stairs.is_empty():
+				rejected += 1
+				continue
+			var shell := PCGBuildingMeshFactory.thick_shell(f.normalized_polygon(),f.height(),.18)
+			if not shell.errors.is_empty():
+				rejected += 1
+				continue
+			row.poly = f.normalized_polygon()
+			clipped += 1
+		else:
+			row.selected = not subtract
+	if not clip:
+		active = true
+	areas.append([poly,subtract])
+	panel.refresh()
+	if clip:
+		panel.issues.text = "裁切 %d 栋 · 保留复杂或已编辑轮廓 %d 栋\n" % [clipped,rejected]+panel.issues.text
+
+func input(event) -> bool:
+	if tool.selected==0 or panel.src.rows.is_empty():
+		return false
+	if not event is InputEventMouseButton and not event is InputEventMouseMotion:
+		return false
+	var point:Vector2 = (event.position-panel.offset)/panel.factor
+	if event is InputEventMouseMotion:
+		if marking:
+			trace = rect(point)
+			panel.preview.queue_redraw()
+		return marking
+	if event.button_index!=MOUSE_BUTTON_LEFT:
+		return false
+	if tool.selected in [1,4]:
+		if event.pressed:
+			start = point
+			marking = true
+		elif marking:
+			apply_region(rect(point),event.shift_pressed,tool.selected==4)
+			clear_trace()
+	elif event.pressed and tool.selected==2:
+		if trace.is_empty() or point.distance_to(trace[-1])>.01:
+			trace.append(point)
+		if event.double_click and trace.size()>=3:
+			apply_region(trace,event.shift_pressed,false)
+			clear_trace()
+	elif event.pressed:
+		for block in blocks:
+			if Geometry2D.is_point_in_polygon(point,block):
+				apply_region(block,event.shift_pressed,false)
+				return true
+		panel.notice.text = "未找到闭合地面道路，请改用多边形"
+	panel.preview.queue_redraw()
+	return true
+
+func rect(end:Vector2) -> PackedVector2Array:
+	return PackedVector2Array([start,Vector2(end.x,start.y),end,Vector2(start.x,end.y)])
+
+func draw(canvas,transform:Transform2D):
+	if tool.selected==3:
+		for poly in blocks:
+			canvas.draw_polyline(transform*poly,Color("7297b5"),2,true)
+	for item in areas:
+		var line:PackedVector2Array = item[0].duplicate()
+		line.append(line[0])
+		canvas.draw_polyline(transform*line,Color("ef9867" if item[1] else "ecce78"),2,true)
+	if trace.size()>1:
+		canvas.draw_polyline(transform*trace,Color.WHITE,2,true)

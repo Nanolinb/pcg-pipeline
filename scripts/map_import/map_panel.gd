@@ -1,6 +1,8 @@
 extends ConfirmationDialog
 const Source = preload("res://scripts/map_import/map_source.gd")
 const Doc = preload("res://scripts/building/plan_document.gd")
+var region := preload("res://scripts/map_import/map_range.gd").new()
+var raw = {}
 var src := Source.new()
 var ui
 var revision := ""
@@ -44,8 +46,18 @@ func open(editor):
 	preview.draw.connect(_draw_map.bind(preview))
 	preview.gui_input.connect(_input_map)
 	sidebar.custom_minimum_size.x = 275
-	layout.add_child(sidebar)
+	var scroll := ScrollContainer.new()
+	scroll.custom_minimum_size.x = 305
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	layout.add_child(scroll)
+	sidebar.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	scroll.add_child(sidebar)
 	sidebar.add_theme_constant_override("separation",9)
+	var query := preload("res://scripts/map_import/map_query.gd").new()
+	button("在线查询  ·  坐标与范围  ▾",func(): query.visible = not query.visible)
+	sidebar.add_child(query)
+	query.setup(self)
+	query.hide()
 	button("选择本地 GeoJSON …",pick)
 	button("试用工业街区示例",func():
 		import_mode.select(1)
@@ -53,6 +65,8 @@ func open(editor):
 	filename.text = "支持 WGS84 经纬度与本地米制样例"
 	filename.clip_text = true
 	sidebar.add_child(filename)
+	region.setup(self)
+	issues.custom_minimum_size.y = 94
 	for t in ["追加到当前方案","替换当前方案"]:
 		import_mode.add_item(t)
 	sidebar.add_child(import_mode)
@@ -96,8 +110,10 @@ func pick():
 func load_data(data,tag:String):
 	if not is_instance_valid(ui):
 		return
+	raw = data
 	filename.text = tag
 	var issue := src.parse(data,ui.plan.map_data.get("origin",[]),tag)
+	region.reset(data)
 	for row in src.rows:
 		row.label = str(row.props.get("name",row.key)).left(18)
 	fit()
@@ -131,7 +147,7 @@ func select_all(value:bool):
 func refresh():
 	result = src.prepare(ui.plan,import_mode.selected==0,sample.selected)
 	notice.text = "本次导入 %d 栋   ·   待核对 %d\n确认后共 %d 栋" % [result.added,result.issues.size(),result.plan.footprints.size()]
-	issues.text = "点击建筑选取或排除，滚轮缩放，右键平移。\n\n"+"\n".join(result.issues)
+	issues.text = "点击建筑选取或排除，滚轮缩放，右键平移。连续圈选可合并，Shift 排除。\n\n"+"\n".join(result.issues)
 	get_ok_button().disabled = result.added==0
 	preview.queue_redraw()
 	overlay.queue_redraw()
@@ -187,9 +203,12 @@ func _draw_map(canvas:Control):
 			if rect.size.x>82 and rect.size.y>40:
 				var caption:String = ("  %dF" % f.floors if valid else " 待核对") if row.selected else " 排除"
 				canvas.draw_string(ThemeDB.fallback_font,rect.position+Vector2(8,23),row.label+caption,HORIZONTAL_ALIGNMENT_LEFT,rect.size.x-12,15,Color.WHITE)
+	region.draw(canvas,Transform2D(Vector2(k,0),Vector2(0,k),o))
 	canvas.draw_string(ThemeDB.fallback_font,Vector2(14,24),"N ↑   ·   %.1f × %.1f m" % [bounds.size.x,bounds.size.y],HORIZONTAL_ALIGNMENT_LEFT,-1,14,Color("bcdbda"))
 
 func _input_map(event:InputEvent):
+	if region.input(event):
+		return
 	if event is InputEventMouseMotion and event.button_mask&MOUSE_BUTTON_MASK_RIGHT:
 		pan += event.relative
 		preview.queue_redraw()

@@ -34,6 +34,19 @@ func run():
 		await process_frame
 		RenderingServer.force_draw(true)
 		panel.get_texture().get_image().save_png(OS.get_environment("TMPDIR").path_join("map.png"))
+	var region = panel.region
+	region.start = Vector2(-27,-17)
+	region.apply_region(region.rect(Vector2(0,0)),false,false)
+	check(panel.result.added==1,"whole crossing")
+	region.start = Vector2(9,11)
+	region.apply_region(region.rect(Vector2(21,18)),false,false)
+	check(panel.result.added==2,"continuous selection")
+	region.apply_region(region.rect(Vector2(21,18)),true,false)
+	check(panel.result.added==1,"exclude")
+	region.start = Vector2(-28,-18)
+	region.apply_region(region.rect(Vector2(-16,9)),false,true)
+	check(panel.src.rows[0].poly.size()==4,"rectangular clipping")
+	panel.load_data(data,"factory")
 	panel.import_mode.select(1)
 	panel.select_all(false)
 	check(panel.get_ok_button().disabled,"empty selection")
@@ -101,6 +114,10 @@ func run():
 	check(src.parse(geo)=="" and src.rows.size()==1,"geographic multipolygon")
 	check(absf(src.project([112,30.0001]).y+11.132)<.005,"north and scale")
 	check(src.parse(null)!="","invalid")
+	if OS.has_environment("PCG_MAP_FIXTURE"):
+		var online = JSON.parse_string(FileAccess.get_file_as_string(OS.get_environment("PCG_MAP_FIXTURE")))
+		check(src.parse(online)=="" and src.rows.size()>0,"Overture sample")
+		print("ONLINE rows ",src.rows.size()," pending ",src.pending.size()," blocks ",online.blocks.size())
 	ui.queue_free()
 	await process_frame
 	print("MAP_IMPORT: ","PASS" if failures==0 else "FAIL"," checks=",checks)
