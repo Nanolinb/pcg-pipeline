@@ -191,15 +191,19 @@ func prepare(plan:PCGBuildingPlan, append:bool, sample:int, update:=false) -> Di
 		if not row.selected:
 			continue
 		var f = footprint(row,sample)
-		var valid:bool = f!=null and f.validation_errors().is_empty()
-		if valid:
-			for wing in f.fused_sections if f.is_fused() else [f]:
-				if not shell_fits(wing):
-					valid = false
-					break
-		if not valid:
-			issues.append(row.key+" · 轮廓或高度待核对")
-			var draft := {"key":row.key,"geometry":row.rings,"properties":row.props,"source":source}
+		var reason := ""
+		if f==null:
+			reason = "核对层数、层高与总高" if row.holes.is_empty() else "核对内院边界与楼层标高"
+		else:
+			reason = " / ".join(f.validation_errors())
+			if reason=="":
+				for wing in f.fused_sections if f.is_fused() else [f]:
+					if not shell_fits(wing):
+						reason = "内墙退入 0.18 m 后轮廓分裂或顶点不匹配，请检查窄边和凹角"
+						break
+		if reason!="":
+			issues.append(row.key+" · "+reason)
+			var draft := {"key":row.key,"geometry":row.rings,"properties":row.props,"source":source,"reason":reason}
 			if not draft in d.pending:
 				d.pending.append(draft)
 			continue

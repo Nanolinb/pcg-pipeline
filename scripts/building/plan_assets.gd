@@ -116,6 +116,7 @@ static func measure(root:Node3D,f,totals:Dictionary):
 
 func forecast(plan: PCGBuildingPlan,roots: Dictionary,catalog: PCGBuildingComponentCatalog) -> Dictionary:
 	var groups := {}
+	var unmatched := plan.bindings.duplicate()
 	var totals := {"area_m2":{},"zones":0,"slabs":0,"attic_slabs":0,"cross_wing":0}
 	var anchors := {}
 	var count := 0
@@ -136,14 +137,15 @@ func forecast(plan: PCGBuildingPlan,roots: Dictionary,catalog: PCGBuildingCompon
 			if not groups.has(key):
 				groups[key] = {"key":key,"family":slot.family,"category":slot.category,
 					"title":slot.title,"mm":slot.mm,"bounds":bounds,"brief":brief,"style":brief,
-					"slots":[],"owners":{},"options":[],"pinned":0}
+					"slots":[],"owners":{},"options":[],"pinned":0,"unavailable":0}
 			var row: Dictionary = groups[key]
 			row.slots.append(String(slot.id))
 			row.owners[owner] = row.owners.get(owner,0)+1
 			if plan.bindings.has(slot.id):
 				row.pinned += 1
+				unmatched.erase(slot.id)
 			count += 1
-	var batch := {"schema":1,"procedural":totals,"excluded":["道路与路边设施","独立管线","未确认地图候选"],"revision":Doc.revision(plan),
+	var batch := {"schema":1,"inactive":unmatched.keys(),"unavailable":0,"procedural":totals,"excluded":["道路与路边设施","独立管线","未确认地图候选"],"revision":Doc.revision(plan),
 		"requirements":groups.values(),"instances":count,"drafts":[],"errors":[],"notices":demand.notices,"error":""}
 	batch.requirements.sort_custom(func(a,b): return a.slots.size()>b.slots.size() if a.slots.size()!=b.slots.size() else a.key<b.key)
 	for row in batch.requirements:
@@ -157,6 +159,11 @@ func forecast(plan: PCGBuildingPlan,roots: Dictionary,catalog: PCGBuildingCompon
 			var asset: PCGStandardAsset = library[id]
 			if compatible(tasks.get(String(asset.task_id)),expected) and fits(asset,expected,row.bounds):
 				row.options.append({"asset":id,"version":versions[id],"task":String(asset.task_id),"spec":row.key})
+		if row.pinned:
+			for id in row.slots:
+				if plan.bindings.has(id) and not row.options.has(plan.bindings[id]):
+					row.unavailable += 1
+			batch.unavailable += row.unavailable
 		if row.task=="":
 			batch.errors.append_array(expected.validation_errors(true))
 			batch.drafts.append({"format_version":expected.FORMAT_VERSION,"app_version":"0.16.3","payload":expected.to_dict()})

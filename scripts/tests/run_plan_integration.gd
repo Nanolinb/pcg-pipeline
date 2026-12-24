@@ -248,12 +248,15 @@ func assets():
 	request[row.key] = pin
 	check(mgr.preview(ui.plan,ui.building_nodes,ui.catalog,updated.revision,request).error!="","stale proposal")
 	var current: Dictionary = mgr.forecast(ui.plan,ui.building_nodes,ui.catalog)
+	check(current.unavailable==0 and current.inactive.is_empty(),"published pins available")
 	request["unknown"] = pin
 	check(mgr.preview(ui.plan,ui.building_nodes,ui.catalog,current.revision,request).error!="","invalid batch")
 	request.erase("unknown")
 	DirAccess.remove_absolute(ProjectSettings.globalize_path(tmp.path_join(loaded.mesh_files.lod1)))
 	check(mgr.preview(ui.plan,ui.building_nodes,ui.catalog,current.revision,request).error!="" and ui.plan.bindings==snapshot and ui.building_root.find_children("Published","MeshInstance3D",true,false).size()==live,"missing LOD leaves previous display intact")
 
+	var offline: Dictionary = mgr.forecast(ui.plan,ui.building_nodes,ui.catalog)
+	check(offline.unavailable==live and offline.inactive.is_empty(),"forecast flags missing LOD")
 	for building in ui.building_nodes.values():
 		mgr.display(ui.plan,building,ui.catalog)
 	check(ui.plan.bindings==snapshot and ui.building_root.find_children("Published","MeshInstance3D",true,false).is_empty(),"missing LOD returns to whitebox on refresh")

@@ -31,6 +31,8 @@ func run():
 	limits()
 	await roofs()
 	await access()
+	delivery()
+	await dual_views()
 	ui.queue_free()
 	await process_frame
 	print("MAP_ACCEPTANCE: ","PASS" if failed==0 else "FAIL"," checks=",checks," failed=",failed)
@@ -179,7 +181,12 @@ func regions():
 		var before := Doc.revision(panel.result.plan)
 		q.restore()
 		test(count>0 and Doc.revision(panel.result.plan)==before,"real offline cache")
-		print("SAMPLE accepted=",count," pending=",panel.result.plan.map_data.pending.size())
+		var reasons := {}
+		for row in panel.result.plan.map_data.pending:
+			var issue:String = row.get("reason","")
+			reasons[issue] = reasons.get(issue,0)+1
+		test(not reasons.has(""),"individual geometry diagnostics")
+		print("SAMPLE accepted=",count," pending=",panel.result.plan.map_data.pending.size()," ",reasons)
 		test(ui._replace_plan(panel.result.plan,"sample"),"actual 3D "+ui.status_label.text)
 		DirAccess.remove_absolute(ProjectSettings.globalize_path(q.cache_path))
 	panel.hide()
@@ -420,3 +427,148 @@ func access():
 		var built = ui.generator.build_building(group,"wing",ui.catalog)
 		test(built.errors.is_empty() and built.root.get_meta("floor_connection_count")==1,"connected wings "+str(built.errors))
 		if built.root: await clearance_probe(built.root,resolved.parts,"return" if folded else "straight")
+
+func bill() -> Dictionary:
+	var result:Dictionary = ui.assets.forecast(ui.plan,ui.building_nodes,ui.catalog)
+	test(result.error=="" and result.errors.is_empty(),"bill for active project")
+	var counts := {}
+	for row in result.requirements:
+		test(not counts.has(row.key),"distinct asset specification")
+		counts[row.key] = row.slots.size()
+	return {"total":result.instances,"items":counts,"surfaces":result.procedural,"excluded":result.excluded,
+		"inactive":result.inactive,"unavailable":result.unavailable}
+
+func delivery():
+	var item := feature("mill",rect(0,0,16,14),{"levels":1,"floor_height":3.,"building":"housing"})
+	var start = parse([item]).prepare(ui.plan,false,0)
+	test(start.added==1 and ui._replace_plan(start.plan,"first block"),"first delivery")
+	var edited = ui.plan.duplicate(true)
+	var core = edited.footprints[0]
+	core.roof = {"type":"gable","space":"attic","rise":4.}
+	var stairs := Routes.encode(core,Vector2(8,3),Vector2(8,8))
+	core.interior_design.levels = {"0":{"stairs":stairs}}
+	var missing := {"asset":"offline","task":"absent","spec":"inactive","version":"test"}
+	edited.bindings["old:removed"] = missing
+	test(ui._replace_plan(edited,"manual layout"),"custom loft")
+	var broken := feature("invalid",rect(40,0,14,14),{"levels":3,"height":4})
+	var held = parse([broken]).prepare(ui.plan,true,0)
+	test(held.added==0 and held.plan.map_data.pending.size()==1 and "层高" in held.plan.map_data.pending[0].reason,"pending includes repair reason")
+	test(ui._verified_roots.is_empty(),"no staged roots after commit")
+	var first := bill()
+	test(first.surfaces.attic_slabs==1 and first.inactive==["old:removed"] and first.excluded.size()>=3,"unmatched pins separate from demand")
+	var annex := feature("annex",rect(24,0,14,14),{"levels":2,"building":"workshop"})
+	var extra = parse([annex]).prepare(ui.plan,true,0)
+	test(bill()==first,"draft not counted")
+	test(extra.added==1 and ui._replace_plan(extra.plan,"annex"),"neighbor applied")
+	var before := bill()
+	var stable = ui.building_nodes[core.id]
+	annex.properties.levels = 3
+	item.properties["roof:shape"] = "hipped"
+	item.properties["roof:height"] = 2.
+	var update = parse([annex,item]).prepare(ui.plan,true,0,true)
+	test(update.updated==1 and ui._replace_plan(update.plan,"revision"),"one changed neighbor "+str(update.issues))
+	var after := bill()
+	test(ui.building_nodes[core.id]==stable and ui.plan.footprints[0].roof==core.roof,"loft unchanged")
+	test(after.total>before.total and after.surfaces.slabs==before.surfaces.slabs+1,"new floor demand")
+	var again = parse([item,annex]).prepare(ui.plan,true,0,true)
+	var reduced = parse([annex]).prepare(again.plan,true,0,true)
+	test(again.added+again.updated==0 and bill()==after and again.plan.footprints.size()==2
+		and reduced.added+reduced.updated==0 and Doc.revision(reduced.plan)==Doc.revision(ui.plan),"repeat and smaller range preserve demand and neighboring buildings")
+	ui.session.undo()
+	test(bill()==before,"restore exact demand on undo")
+	ui.session.redo()
+	test(bill()==after,"restore exact demand on redo")
+	var path := temp+"-delivery.json"
+	test(Doc.save(ui.plan,ui.catalog,path)=="","save delivery")
+	var loaded := Doc.read(ui.catalog,path)
+	test(loaded.error=="","reopen delivery "+loaded.error)
+	if loaded.error=="":
+		ui.session.undo()
+		test(ui._replace_plan(loaded.plan,"reopen") and bill()==after,"reopened exact bill")
+		test(ui.plan.footprints[0].interior_design.levels["0"].stairs==stairs and ui.plan.bindings["old:removed"]==missing,"hand edits and missing pin persisted")
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(path))
+
+# Inject through the Window, including off-button motion after a drag.
+func click_at(v,point:Vector2,button:MouseButton,down:bool,shift:=false,double:=false):
+	var ev := InputEventMouseButton.new()
+	ev.position = v.global_position+v.world_to_screen(point)
+	ev.global_position = ev.position
+	ev.pressed = down
+	ev.button_index = button
+	ev.shift_pressed = shift
+	ev.double_click = double
+	v.get_window().push_input(ev,true)
+
+func motion(v,point:Vector2,mask:=0):
+	var ev := InputEventMouseMotion.new()
+	ev.position = v.global_position+v.world_to_screen(point)
+	ev.global_position = ev.position
+	ev.button_mask = mask
+	v.get_window().push_input(ev,true)
+
+func dual_views():
+	for large in [false,true]:
+		var fixture := PCGBuildingPlan.new()
+		fixture.footprints.append(wing("east",Rect2(0,0,10,10),3.))
+		fixture.footprints.append(wing("west",Rect2(-13,0,10,10),3.))
+		test(ui._replace_plan(fixture,"view"),"view fixture")
+		ui._select_footprint(&"east")
+		if large: ui._open_detail_window()
+		await process_frame
+		await process_frame
+		var v = ui.detail_plan_editor if large else ui.plan_editor
+		v.fit_to_content()
+		await process_frame
+		var mid := Vector2(5,5)
+		var left := Vector2(-8,5)
+		var before := Doc.revision(ui.plan)
+		var tag := "large " if large else "small "
+		motion(v,left)
+		for down in [true,false]: click_at(v,left,MOUSE_BUTTON_LEFT,down,true)
+		test(ui.selected_ids.size()==2,tag+"shift add")
+		var scale:float = v._zoom
+		for down in [true,false]: click_at(v,mid,MOUSE_BUTTON_WHEEL_UP,down)
+		test(v._zoom>scale,tag+"zoom")
+		var initial:Vector2 = v._pan_offset
+		click_at(v,mid,MOUSE_BUTTON_RIGHT,true)
+		motion(v,mid+Vector2(1,0),MOUSE_BUTTON_MASK_RIGHT)
+		click_at(v,mid,MOUSE_BUTTON_RIGHT,false)
+		var offset:Vector2 = v._pan_offset
+		motion(v,mid)
+		test(not v._panning and initial!=offset and offset==v._pan_offset,tag+"pan release")
+		v.fit_to_content()
+		ui._set_editor_mode(PCGBuildingPlanEditor.InteractionMode.CONNECTOR,"")
+		test(not v.outline_bar.visible,tag+"switch bridge")
+		ui._set_editor_mode(PCGBuildingPlanEditor.InteractionMode.FOOTPRINT,"")
+		ui._select_footprint(&"east")
+		await process_frame
+		var edge := Vector2(5,10)
+		motion(v,edge)
+		click_at(v,edge,MOUSE_BUTTON_LEFT,true,false,true)
+		click_at(v,edge,MOUSE_BUTTON_LEFT,false)
+		await process_frame
+		var f = ui.plan.get_footprint(&"east")
+		test(f.polygon.size()==5,tag+"insert")
+		if f.polygon.size()!=5: continue
+		v.handles_button.pressed.emit()
+		var grip:Vector2 = edge+f.handles[6]
+		motion(v,grip)
+		click_at(v,grip,MOUSE_BUTTON_LEFT,true)
+		motion(v,grip+Vector2(0,1),MOUSE_BUTTON_MASK_LEFT)
+		click_at(v,grip+Vector2(0,1),MOUSE_BUTTON_LEFT,false)
+		await process_frame
+		var moved := Doc.revision(ui.plan)
+		test(absf(f.handles[6].y)>.8,tag+"drag bezier")
+		motion(v,mid)
+		await process_frame
+		test(moved==Doc.revision(ui.plan) and v._drag_vertex<0 and not v._drag_building,tag+"no sticky drag")
+		for i in 3:
+			var key := InputEventKey.new()
+			key.keycode = KEY_Z
+			key.meta_pressed = i!=1
+			key.ctrl_pressed = i==1
+			key.pressed = true
+			v.get_window().push_input(key,true)
+			await process_frame
+		test(Doc.revision(ui.plan)==before,tag+"cmd/ctrl z")
+		if large: ui.detail_window.hide()

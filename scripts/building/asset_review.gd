@@ -121,6 +121,9 @@ func refresh():
 	family.clear()
 	family.add_item("全部构件")
 	family.set_item_metadata(0,"*")
+	if batch.unavailable or not batch.inactive.is_empty():
+		generated.text += "\n保留绑定   资产缺失或规格不符 %d 处（显示白盒）  ·  当前无挂点 %d 处" % [batch.unavailable,batch.inactive.size()]
+	generated.tooltip_text = "\n".join(batch.inactive)
 	for i in batch.requirements.size():
 		var r: Dictionary = batch.requirements[i]
 		if not seen.has(r.family):
@@ -134,11 +137,13 @@ func refresh():
 		var state := "待制作" if r.task=="" else "有任务"
 		if not r.options.is_empty():
 			state = "%d 可回填" % r.options.size()
+		if r.unavailable:
+			state = "%d 处白盒" % r.unavailable
 		var values := [r.title,"%d × %d × %d" % r.mm,str(r.slots.size()),r.brief,state,str(r.pinned)]
 		for col in 6:
 			item.set_text(col,values[col])
 			item.set_tooltip_text(col,values[col]+"\n"+" · ".join(r.owners.keys()))
-		item.set_custom_color(4,Color("83e0cc") if not r.options.is_empty() else Color("f5c17d"))
+		item.set_custom_color(4,Color("83e0cc") if not r.options.is_empty() and not r.unavailable else Color("f5c17d"))
 	_update_brief()
 	info.text = "选择一行查看槽位与发布版本。当前支持带窗位挂点的遮阳棚和晾衣架回填。" if batch.notices.is_empty() else str(batch.notices)
 

@@ -38,6 +38,7 @@
 - `surface_components.md` — Surface Component 编辑器插件
 - `shared_core.md` — 共享内核 pcg_shared
 
-### 地图导入
-- `map_import.md` — 顶视图地图导入与来源记录
-- `roof.md` — 参数化屋顶与局部分区
+### 地图导入与建筑生成
+- [map_import.md](map_import.md) — 在线与离线地图、校准、内院分翼、用地限制和增量更新
+- [roof.md](roof.md) — 参数化屋顶、混合分区、阁楼净空和廊桥入口
+- [八阶段验收与实机用法](../map_roof_acceptance.md)

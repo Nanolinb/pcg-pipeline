@@ -46,6 +46,8 @@ var building_root: Node3D
 var ground: MeshInstance3D
 var skybridge_root: Node3D
 var building_nodes: Dictionary = {}
+# Only populated during the synchronous plan commit. Never goes into undo data.
+var _verified_roots := {}
 var selected_id: StringName = &""
 var selected_section_id: StringName = &""
 var selected_ids: Array[StringName] = []
@@ -765,7 +767,7 @@ func _sync_plan() -> bool:
 		valid[footprint.id] = true
 		var cached:Node3D = building_nodes.get(footprint.id)
 		if not _can_reuse(cached,footprint,plan,nearby[footprint.id]):
-			if not _rebuild_building(footprint.id,nearby):
+			if not _rebuild_building(footprint.id,nearby,false):
 				return false
 		else:
 			cached.set_meta("nearby",_nearby_key(nearby[footprint.id]))
@@ -786,7 +788,7 @@ func _sync_plan() -> bool:
 	floor_tools.refresh()
 	return true
 
-func _rebuild_building(id: StringName, nearby := {}) -> bool:
+func _rebuild_building(id: StringName, nearby := {},refresh_stats := true) -> bool:
 	if id == _interior_preview_id:
 		_exit_interior_preview()
 	var footprint := plan.get_footprint(id)
@@ -794,12 +796,16 @@ func _rebuild_building(id: StringName, nearby := {}) -> bool:
 		return false
 	if nearby.is_empty():
 		nearby = _neighbors(plan)
-	var result := generator.build_building(footprint, plan.seed_for(footprint), catalog,
-		nearby[id], plan.facade_exclusions_for(id), plan, plan.connectors_for_building(id))
-	if not result["errors"].is_empty():
-		status_label.text = "保留上一份有效网格：%s" % "; ".join(result["errors"])
-		return false
-	var building: Node3D = result["root"]
+	var building:Node3D = _verified_roots.get(id)
+	if building!=null and _can_reuse(building,footprint,plan,nearby[id]):
+		_verified_roots.erase(id)
+	else:
+		var result := generator.build_building(footprint, plan.seed_for(footprint), catalog,
+			nearby[id], plan.facade_exclusions_for(id), plan, plan.connectors_for_building(id))
+		if not result["errors"].is_empty():
+			status_label.text = "保留上一份有效网格：" + " / ".join(result.errors)
+			return false
+		building = result.root
 	if building_nodes.has(id):
 		var old: Node3D = building_nodes[id]
 		building_root.remove_child(old)
@@ -814,7 +820,7 @@ func _rebuild_building(id: StringName, nearby := {}) -> bool:
 	building.set_meta("wall_color",footprint.wall_color)
 	if not plan.bindings.is_empty():
 		assets.display(plan,building,catalog)
-	_update_stats()
+	if refresh_stats: _update_stats()
 	return true
 
 func _sync_skybridges(force: bool = false) -> bool:
@@ -2384,6 +2390,7 @@ func _replace_plan(next: PCGBuildingPlan,label: String) -> bool:
 		return false
 	# Verify actual mesh construction off-tree before changing the shared session.
 	var nearby := _neighbors(next)
+	var prepared := {}
 	for f in next.footprints:
 		var cached:Node3D = building_nodes.get(f.id)
 		if _can_reuse(cached,f,next,nearby[f.id]):
@@ -2391,19 +2398,27 @@ func _replace_plan(next: PCGBuildingPlan,label: String) -> bool:
 		var result := generator.build_building(f,next.seed_for(f),catalog,nearby[f.id],
 			next.facade_exclusions_for(f.id),next,next.connectors_for_building(f.id))
 		if not result.errors.is_empty():
-			status_label.text = " / ".join(result.errors)
+			status_label.text = String(f.id)+" · "+" / ".join(result.errors)
+			for node in prepared.values(): node.free()
 			return false
-		result.root.free()
+		result.root.set_meta("nearby",_nearby_key(nearby[f.id]))
+		result.root.set_meta("seed_source",next.seed_for(f))
+		result.root.set_meta("wall_color",f.wall_color)
+		prepared[f.id] = result.root
 	if floor_tools.visible:
 		_set_editor_mode(PCGBuildingPlanEditor.InteractionMode.FOOTPRINT,"")
 	_exit_interior_preview()
 	var source := BuildingPlanSession.new(next,Callable())
+	_verified_roots = prepared
 	session.submit_plan_action(label,session.snapshot(),source.snapshot())
+	for unused in _verified_roots.values(): unused.free()
+	_verified_roots.clear()
 	source.history.dispose()
 	_frame_plan()
 	var active := 0
-	for root in building_nodes.values():
-		active += assets.display(plan,root,catalog)
+	if not plan.bindings.is_empty():
+		for root in building_nodes.values():
+			active += assets.display(plan,root,catalog)
 	status_label.text = "%s  ·  %d 栋  ·  %d 个显示绑定生效，%d 个待复核  ·  可撤销" % [label,plan.footprints.size(),active,plan.bindings.size()-active]
 	return true
 
