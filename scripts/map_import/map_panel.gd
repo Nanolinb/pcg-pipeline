@@ -96,6 +96,7 @@ func open(editor):
 	notice.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	sidebar.add_child(notice)
 	button("预估资产变化",preview_demand)
+	button("仅保存生长区、禁建区与策略",save_ranges)
 	issues.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	sidebar.add_child(issues)
 	button("全部选中",func(): select_all(true))
@@ -165,7 +166,7 @@ func fit():
 		points.append_array(photo.transform*PackedVector2Array([Vector2.ZERO,dim,Vector2(dim.x,0),Vector2(0,dim.y)]))
 	for row in src.rows:
 		points.append_array(row.poly)
-	for zone in src.zones:
+	for zone in src.zones+Source.rings(ui.plan.map_data,"growth"):
 		points.append_array(zone)
 	bounds = Rect2()
 	if points.size():
@@ -184,10 +185,22 @@ func refresh():
 	result = src.prepare(ui.plan,import_mode.selected!=1,sample.selected,import_mode.selected==2)
 	result.plan.map_data.policy = policy.selected
 	notice.text = "新增 %d · 更新 %d · 提示 %d\n确认后共 %d 栋" % [result.added,result.updated,result.issues.size(),result.plan.footprints.size()]
-	issues.text = "点击建筑选取或排除，滚轮缩放，右键平移。连续圈选可合并，Shift 排除。\n\n"+"\n".join(result.issues)
+	issues.text = ("地面道路线两侧各 3.5 m 预留，仅约束推测与移动。\n" if not region.roads.is_empty() else "")+"点击建筑选取或排除，滚轮缩放，右键平移。连续圈选可合并，Shift 排除。\n\n"+"\n".join(result.issues)
 	get_ok_button().disabled = result.added+result.updated==0
 	preview.queue_redraw()
 	overlay.queue_redraw()
+
+func save_ranges():
+	if Doc.revision(ui.plan)!=revision:
+		notice.text = "原方案已变化，请重新打开预览"
+		return
+	var next = ui.plan.duplicate(true)
+	if next.map_data.is_empty():
+		next.map_data = {"version":1,"origin":src.origin,"pending":[],"sources":{}}
+	next.map_data.policy = policy.selected
+	src.store_ranges(next.map_data)
+	if ui._replace_plan(next,"保存生成约束"): hide()
+	else: notice.text = ui.status_label.text
 
 func preview_demand():
 	if result.is_empty() or result.added+result.updated==0 or Doc.revision(ui.plan)!=revision:
@@ -293,9 +306,9 @@ func _draw_map(canvas:Control):
 		factor = k
 	photo.draw(canvas,Transform2D(Vector2(k,0),Vector2(0,k),o))
 	var tf := Transform2D(Vector2(k,0),Vector2(0,k),o)
-	for zone in src.zones:
+	for zone in src.zones+Source.rings(ui.plan.map_data,"growth"):
 		canvas.draw_colored_polygon(tf*zone,Color("529c772f"))
-	for zone in src.excluded:
+	for zone in src.excluded+Source.rings(ui.plan.map_data,"reserved"):
 		canvas.draw_colored_polygon(tf*zone,Color("d763484a"))
 	for row in src.rows:
 		var poly := PackedVector2Array()

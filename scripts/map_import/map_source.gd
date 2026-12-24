@@ -8,6 +8,8 @@ var origin := []
 var rows := []
 var zones := []
 var excluded := []
+var road_bands := []
+var manual_zones := []
 var pending := []
 var errors := PackedStringArray()
 var source := ""
@@ -25,6 +27,12 @@ static func valid_state(d: Dictionary) -> bool:
 		return false
 	if not (d.get("policy",0) == 0 or d.policy == 1 or d.policy == 2):
 		return false
+	for name in ["reserved","growth","road_bands"]:
+		if not d.get(name,[]) is Array: return false
+		for ring in d.get(name,[]):
+			if not ring is Array or ring.size()<3: return false
+			for point in ring:
+				if not pair(point): return false
 	for key in d.sources:
 		var record = d.sources[key]
 		if not record is Dictionary or not record.get("geometry",[]) is Array or not record.get("detached",[]) is Array or not record.get("properties",{}) is Dictionary or not record.get("key") is String or not record.get("baseline") is Dictionary or not record.get("locks",[]) is Array:
@@ -40,6 +48,8 @@ func parse(data, prior := [], tag := "") -> String:
 	rows.clear()
 	zones.clear()
 	excluded.clear()
+	manual_zones.clear()
+	road_bands.clear()
 	errors.clear()
 	pending.clear()
 	source = tag
@@ -175,6 +185,7 @@ func prepare(plan:PCGBuildingPlan, append:bool, sample:int, update:=false) -> Di
 			d.pending.append(item)
 	var added := 0
 	var updated := 0
+	store_ranges(d)
 	var barriers := constraints(next)
 	for row in rows:
 		if not row.selected:
@@ -192,10 +203,17 @@ func prepare(plan:PCGBuildingPlan, append:bool, sample:int, update:=false) -> Di
 			if not draft in d.pending:
 				d.pending.append(draft)
 			continue
+		if row.get("estimate",false) and not placement_error(next,f,row.poly,true).is_empty():
+			issues.append(row.key+" · 不符合生长区与退距")
+			continue
 		var current = next.get_footprint(f.id)
 		if update and current and d.sources.has(String(f.id)):
 			if Geometry2D.intersect_polygons(current.normalized_polygon(),f.normalized_polygon()).is_empty():
 				issues.append(row.key+" · 同名但位置不同，请核对")
+				continue
+			if not same(values(current).polygon,values(f).polygon) and rows.any(func(candidate):
+				return candidate.key!=row.key and not candidate.get("estimate",false) and not Geometry2D.intersect_polygons(current.normalized_polygon(),candidate.poly).is_empty()):
+				issues.append(row.key+" · 疑似拆分，保留原栋")
 				continue
 			if merge_row(next,current,f,row,d.sources[String(f.id)],issues,barriers):
 				updated += 1
@@ -213,7 +231,8 @@ func prepare(plan:PCGBuildingPlan, append:bool, sample:int, update:=false) -> Di
 			issues.append(row.key+" · 已有来源，跳过")
 			continue
 		d.sources[String(f.id)] = {"key":row.key,"source":source,"properties":row.props,"geometry":row.rings,
-			"baseline":values(f),"sample":USES[sample],"version":1}
+			"baseline":values(f),"sample":f.interior_design.use,"version":1,"seed":f.seed,
+			"sample_values":DEFAULTS[USES.find(f.interior_design.use)].duplicate(),"inferred":row.get("estimate",false)}
 		next.footprints.append(f)
 		added += 1
 	return {"plan":next,"issues":issues,"added":added,"updated":updated}
@@ -225,7 +244,17 @@ static func values(f) -> Dictionary:
 static func same(a,b) -> bool:
 	if (a is int or a is float) and (b is int or b is float):
 		return is_equal_approx(float(a),float(b))
-	return JSON.stringify(a)==JSON.stringify(b)
+	if a is Array and b is Array:
+		if a.size()!=b.size(): return false
+		for i in a.size():
+			if not same(a[i],b[i]): return false
+		return true
+	if a is Dictionary and b is Dictionary:
+		if a.size()!=b.size(): return false
+		for key in a:
+			if not b.has(key) or not same(a[key],b[key]): return false
+		return true
+	return typeof(a)==typeof(b) and a==b
 
 static func merge_row(plan,current,incoming,row,record,issues,barriers) -> bool:
 	var before := values(current)
@@ -242,7 +271,7 @@ static func merge_row(plan,current,incoming,row,record,issues,barriers) -> bool:
 			linked = true
 	var candidate = current.duplicate(true)
 	for key in new:
-		if key=="roof" and before.roof!=record.baseline.get("roof",{}) and not same(before.roof,new.roof) and provided.roof:
+		if key=="roof" and not same(before.roof,record.baseline.get("roof",{})) and not same(before.roof,new.roof) and provided.roof:
 			issues.append(row.key+" · 保留手动屋顶")
 			continue
 		if not provided[key] or same(before[key],new[key]):
@@ -250,7 +279,7 @@ static func merge_row(plan,current,incoming,row,record,issues,barriers) -> bool:
 		var protect:bool = current.is_fused() or incoming.is_fused() or key in locks or not same(before[key],record.baseline.get(key))
 		var interior:Dictionary = current.interior_design
 		var drawn:bool = not interior.stairs.is_empty() or not interior.halls.is_empty() or not interior.get("walls",[]).is_empty() or not interior.get("levels",{}).is_empty()
-		if key=="polygon" and (not current.handles.is_empty() or drawn):
+		if key=="polygon" and (not current.handles.is_empty() or drawn or current.roof.has("cuts")):
 			protect = true
 		if key=="polygon":
 			for block in barriers:
@@ -270,8 +299,13 @@ static func merge_row(plan,current,incoming,row,record,issues,barriers) -> bool:
 	if changed.is_empty():
 		return false
 	var total_conflict:bool = p.has("height") and absf(candidate.height()+preload("res://scripts/building/roof.gd").rise(candidate.roof)-number(p.height))>.05
-	if not candidate.validation_errors().is_empty() or not shell_fits(candidate) or total_conflict or (has_height and absf(candidate.height()-incoming.height())>.05):
-		issues.append(row.key+" · 与已有楼层冲突，保留原方案")
+	if total_conflict or (has_height and absf(candidate.height()-incoming.height())>.05) or not candidate.validation_errors().is_empty():
+		for key in ["floors","floor_height","roof"]:
+			if key in changed:
+				changed.erase(key)
+				candidate.set(key,current.get(key))
+		issues.append(row.key+" · 高度组冲突，保留原高度和屋顶")
+	if changed.is_empty() or not candidate.validation_errors().is_empty() or not shell_fits(candidate):
 		return false
 	plan.footprints[plan.footprints.find(current)] = candidate
 	for key in changed:
@@ -281,8 +315,27 @@ static func merge_row(plan,current,incoming,row,record,issues,barriers) -> bool:
 	issues.append(row.key+" · 更新 "+", ".join(changed))
 	return true
 
+static func rings(data:Dictionary,name:String) -> Array:
+	var polys := []
+	for saved in data.get(name,[]):
+		var poly := PackedVector2Array()
+		for p in saved: poly.append(Vector2(p[0],p[1]))
+		polys.append(poly)
+	return polys
+
+func store_ranges(d:Dictionary):
+	for name in ["reserved","growth","road_bands"]:
+		var shapes:Array = {"reserved":excluded,"growth":manual_zones,"road_bands":road_bands}[name]
+		if shapes.is_empty(): continue
+		if not d.has(name): d[name] = []
+		for shape in shapes:
+			var encoded:Array = PCGEditCommand.normalize_value(Array(shape))
+			if not encoded in d[name]: d[name].append(encoded)
+
 func constraints(plan) -> Array:
-	var barriers := excluded.duplicate()
+	var barriers := rings(plan.map_data,"reserved")+rings(plan.map_data,"road_bands")
+	for poly in excluded+road_bands:
+		if not poly in barriers: barriers.append(poly)
 	var road:Dictionary = plan.site.get("road",{})
 	if not road.is_empty() and road.kind!="plan":
 		const site = preload("res://scripts/district/site.gd")
@@ -293,17 +346,38 @@ func constraints(plan) -> Array:
 			barriers.append(PackedVector2Array([site.point(road,t,w),site.point(road,t,-w),site.point(road,end,-w),site.point(road,end,w)]))
 	return barriers
 
+func placement_error(plan,f,poly:PackedVector2Array,estimated:=false) -> String:
+	var entry:Dictionary = plan.map_data.get("sources",{}).get(String(f.id),{})
+	if entry.is_empty() and not estimated: return ""
+	for area in constraints(plan):
+		if not Geometry2D.intersect_polygons(poly,area).is_empty():
+			return "范围触及禁建区或道路退距，已保留原位"
+	var generated:bool = estimated or entry.get("inferred",false)
+	var allowed := rings(plan.map_data,"growth")+zones
+	if generated and not allowed.is_empty() and not allowed.any(func(region):return Geometry2D.clip_polygons(poly,region).is_empty()):
+		return "推测建筑需完整位于生长区内"
+	for building in plan.footprints:
+		if building.id==f.id: continue
+		if not generated and not building.is_fused(): continue
+		if not Geometry2D.intersect_polygons(poly,building.normalized_polygon()).is_empty():
+			return "范围触及楼栋或院界"
+	return ""
+
 func populate(plan,kind:int,policy:int,manual:bool):
 	rows = rows.filter(func(r):return not r.get("estimate",false))
-	if policy==1 and not manual:
-		return
+	var permitted := rings(plan.map_data,"growth")
+	var chosen := manual_zones if policy==1 else zones
+	if policy==1 and manual and manual_zones.is_empty(): chosen = zones
+	for region in chosen:
+		if not region in permitted: permitted.append(region)
+	if permitted.is_empty(): return
 	var occupied := constraints(plan)
 	for f in plan.footprints:
 		occupied.append(f.normalized_polygon())
 	for row in rows:
 		occupied.append(row.poly)
 	var spacing := 3.
-	for region in zones:
+	for region in permitted:
 		var envelope := preload("res://scripts/building/footprint_geometry_ops.gd").polygon_bounds(region)
 		var dim:Vector2 = [Vector2(10,9),Vector2(14,12),Vector2(20,12),Vector2(18,14)][kind]
 		var count := 0

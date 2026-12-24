@@ -1575,6 +1575,10 @@ func _on_building_moved(id: StringName, delta: Vector2) -> void:
 	var footprint := plan.get_footprint(id)
 	if footprint == null:
 		return
+	var issue := preload("res://scripts/map_import/map_source.gd").new().placement_error(plan,footprint,Transform2D(0,delta)*footprint.normalized_polygon())
+	if issue!="":
+		status_label.text = issue
+		return
 	var polygon := footprint.polygon.duplicate()
 	for index in polygon.size():
 		polygon[index] += delta
@@ -1617,6 +1621,8 @@ func _on_plan_edited(id: StringName) -> void:
 			var original: Array = _original_routes[section.id]
 			InteriorGen.Routes.reframe(section,original[0],original[1])
 	var valid := (not f.is_fused() or _refresh_fused_outline(f)) and f.validation_errors().is_empty()
+	if valid and not plan.map_data.is_empty():
+		valid = preload("res://scripts/map_import/map_source.gd").new().placement_error(plan,f,f.normalized_polygon())==""
 	if valid:
 		# Changing tessellation changes edge indices. Always project the
 		# original anchor, so intermediate mouse positions cannot accumulate drift.

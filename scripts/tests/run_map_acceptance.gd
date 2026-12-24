@@ -28,6 +28,7 @@ func run():
 	stairs()
 	regions()
 	images()
+	limits()
 	ui.queue_free()
 	await process_frame
 	print("MAP_ACCEPTANCE: ","PASS" if failed==0 else "FAIL"," checks=",checks," failed=",failed)
@@ -254,3 +255,36 @@ func images():
 	DirAccess.remove_absolute(ProjectSettings.globalize_path(path))
 	DirAccess.remove_absolute(ProjectSettings.globalize_path(photo.draft_path))
 	panel.hide()
+
+func limits():
+	var src = parse([feature("base",rect(0,0,20,20),{"levels":2,"floor_height":3.})])
+	src.zones = [Roof.rectangle(Vector2(40,0),Vector2(100,56))]
+	src.manual_zones = src.zones.duplicate()
+	src.excluded = [Roof.rectangle(Vector2(40,0),Vector2(55,56))]
+	src.road_bands = [Roof.rectangle(Vector2(50,20),Vector2(100,27))]
+	var blank := PCGBuildingPlan.new()
+	var next
+	for policy in 3:
+		src.populate(blank,0,policy,true)
+		test(src.rows.size()>1,"growth proposed")
+		for row in src.rows:
+			if row.get("estimate",false):
+				test(Geometry2D.intersect_polygons(row.poly,src.excluded[0]).is_empty() and Geometry2D.intersect_polygons(row.poly,src.road_bands[0]).is_empty(),"road + park "+str(policy))
+		next = src.prepare(blank,false,0)
+	test(next.added>1 and Doc.save(next.plan,ui.catalog,temp+".json")=="","save reserved")
+	var restored := Doc.read(ui.catalog,temp+".json")
+	test(restored.error=="" and restored.plan.map_data.reserved.size()==1 and restored.plan.map_data.growth.size()==1,"persist zones")
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(temp+".json"))
+	var other := Source.new()
+	var f = restored.plan.footprints[-1]
+	test(other.placement_error(restored.plan,f,Roof.rectangle(Vector2(52,1),Vector2(66,13)))!="","partial intrusion")
+	test(other.placement_error(restored.plan,f,Roof.rectangle(Vector2(60,14),Vector2(80,31)))!="","cross road both edges outside")
+	test(other.placement_error(restored.plan,f,Roof.rectangle(Vector2(95,5),Vector2(115,15)))!="","straddle boundary")
+	var first = restored.plan.footprints[0]
+	restored.plan.map_data.sources[String(first.id)].locks = ["floor_height"]
+	var incoming = parse([feature("base",rect(0,0,20,20),{"levels":4,"height":16,"building":"office"})])
+	var update = incoming.prepare(restored.plan,true,0,true)
+	test(update.updated==1 and update.plan.footprints[0].interior_design.use=="office" and update.plan.footprints[0].floors==2,"independent field despite height conflict")
+	var split = parse([feature("base",rect(0,0,10,20),{"levels":3}),feature("new",rect(10,0,10,20),{"levels":3})])
+	var diff = split.prepare(restored.plan,true,0,true)
+	test(diff.added+diff.updated==0 and restored.plan.footprints[0].floors==2,"split ambiguity")

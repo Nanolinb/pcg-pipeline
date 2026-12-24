@@ -41,7 +41,9 @@ func reset(data):
 					segment.clear()
 					break
 				segment.append(panel.src.project(point))
-			if segment.size()>1: roads.append(segment)
+			if segment.size()>1:
+				roads.append(segment)
+				panel.src.road_bands.append_array(Geometry2D.offset_polyline(segment,3.5,Geometry2D.JOIN_ROUND,Geometry2D.END_ROUND))
 	for ring in data.blocks:
 		if not ring is Array or ring.size()<3:
 			continue
@@ -147,6 +149,7 @@ func input(event) -> bool:
 				var shape := rect(point)
 				if tool.selected==5:
 					panel.src.zones.append(shape)
+					panel.src.manual_zones.append(shape)
 				else:
 					panel.src.excluded.append(shape)
 				areas.append([shape,tool.selected==6])
