@@ -280,7 +280,7 @@ func _draw_map(canvas:Control):
 		return
 	var size2 := canvas.size
 	canvas.draw_rect(Rect2(Vector2.ZERO,size2),Color("13242c"))
-	if src.rows.is_empty() and src.zones.is_empty():
+	if src.rows.is_empty() and src.zones.is_empty() and not photo.texture:
 		canvas.draw_string(ThemeDB.fallback_font,Vector2(30,60),"选择地图文件，预览建筑轮廓",HORIZONTAL_ALIGNMENT_LEFT,-1,17,Color("b3c9d2"))
 		return
 	var k := maxf(.001,minf((size2.x-48)/maxf(bounds.size.x,1),(size2.y-70)/maxf(bounds.size.y,1)))
@@ -323,6 +323,7 @@ func _draw_map(canvas:Control):
 			if rect.size.x>82 and rect.size.y>40:
 				var caption:String = ("  %dF" % f.floors if valid else " 待核对") if row.selected else " 排除"
 				canvas.draw_string(ThemeDB.fallback_font,rect.position+Vector2(8,23),row.label+caption,HORIZONTAL_ALIGNMENT_LEFT,rect.size.x-12,15,Color.WHITE)
+	if canvas==preview: photo.draw_handles(canvas,tf)
 	region.draw(canvas,Transform2D(Vector2(k,0),Vector2(0,k),o))
 	canvas.draw_string(ThemeDB.fallback_font,Vector2(14,24),"N ↑   ·   %.1f × %.1f m" % [bounds.size.x,bounds.size.y],HORIZONTAL_ALIGNMENT_LEFT,-1,14,Color("bcdbda"))
 

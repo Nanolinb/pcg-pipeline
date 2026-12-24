@@ -27,6 +27,7 @@ func run():
 	courtyards()
 	stairs()
 	regions()
+	images()
 	ui.queue_free()
 	await process_frame
 	print("MAP_ACCEPTANCE: ","PASS" if failed==0 else "FAIL"," checks=",checks," failed=",failed)
@@ -178,4 +179,78 @@ func regions():
 		print("SAMPLE accepted=",count," pending=",panel.result.plan.map_data.pending.size())
 		test(ui._replace_plan(panel.result.plan,"sample"),"actual 3D "+ui.status_label.text)
 		DirAccess.remove_absolute(ProjectSettings.globalize_path(q.cache_path))
+	panel.hide()
+
+func images():
+	var panel := ImportPanel.new()
+	ui.add_child(panel)
+	panel.open(ui)
+	var photo = panel.photo
+	photo.draft_path = temp+"-draft.json"
+	var path := temp+".png"
+	var sheet := Image.create(1000,520,false,Image.FORMAT_RGB8)
+	sheet.fill(Color.WHITE)
+	sheet.save_png(path)
+	photo.load_photo(ProjectSettings.globalize_path(path))
+	test(photo.contours.is_empty() and panel.get_ok_button().disabled,"blank")
+	for rect2 in [Rect2i(0,100,50,70),Rect2i(200,200,24,28),Rect2i(350,200,120,105)]:
+		sheet.fill_rect(rect2,Color.BLACK)
+	sheet.save_png(path)
+	photo.load_photo(ProjectSettings.globalize_path(path))
+	photo.width.value = 500
+	photo.set_width()
+	test(photo.contours.size()==3 and panel.result.added==2,"small and truncated at 500m")
+	photo.labels = [{"x":.4,"y":.25*2,"text":"6F"},{"x":.4,"y":.51,"text":"层高3米"},{"x":.41,"y":.46,"text":"檐高18m"},{"x":.42,"y":.46,"text":"总高18米"}]
+	photo.rebuild()
+	var index = panel.src.rows.find_custom(func(r):return r.props.has("levels"))
+	test(index>=0 and panel.src.rows[index].props.levels==6 and panel.src.rows[index].props.height==18 and panel.src.rows[index].props.floor_height==3 and panel.src.rows[index].props.eave_height==18,"four height channels")
+	var key = panel.src.rows[index].key
+	panel.src.rows[index].selected = false
+	var shape = photo.contours[index].duplicate()
+	shape[0] += Vector2(4,5)
+	test(photo.correct(index,shape),"move image vertex")
+	photo.save_draft()
+	photo.restore()
+	test(photo.contours[index][0].distance_to(shape[0])<.001 and panel.src.rows[index].key==key and not panel.src.rows[index].selected and photo.corrections==1,"draft pixels selection identity")
+	var actual := ProjectSettings.globalize_path("res://docs/screenshots/map-import.png")
+	photo.load_photo(actual)
+	photo.selected_color = photo.source.get_pixel(70,130)
+	photo.recognize()
+	var hits := 0
+	for point in [Vector2(70,130),Vector2(491,180),Vector2(170,410),Vector2(510,410)]:
+		if photo.contours.any(func(poly):return Geometry2D.is_point_in_polygon(point,poly)): hits += 1
+	print("SCREENSHOT hits=",hits," extracted=",photo.contours.size())
+	test(hits==4 and photo.contours.size()==4,"workbench screenshot")
+	if OS.has_environment("PCG_OCR_LABELS"):
+		photo.labels = JSON.parse_string(FileAccess.get_file_as_string(OS.get_environment("PCG_OCR_LABELS")))
+		photo.rebuild()
+		test(panel.result.added==4,"all screenshot buildings accepted")
+		test(photo.uncertain.size()==4 and panel.src.rows.all(func(r):return not r.props.has("levels")),"low confidence held")
+		photo.approve_labels()
+		for row in panel.src.rows:
+			var center:Vector2 = Roof.BOUNDS.polygon_bounds(photo.transform.affine_inverse()*row.poly).get_center()
+			test(row.props.get("levels")== (1 if center.x<360 else (4 if center.y<300 else 3)),"approved OCR "+row.label)
+	var original = ui.plan
+	var refs := PCGBuildingPlan.new()
+	ui.plan = refs
+	var frame := Transform2D(.59,Vector2(42,17)).scaled(Vector2.ONE*.3)
+	for contour in photo.contours:
+		var f := PCGBuildingFootprint.new()
+		f.id = "fixture"+str(refs.footprints.size())
+		f.polygon = frame*contour
+		refs.footprints.append(f)
+	photo.auto_align()
+	test((photo.transform*Vector2(111,217)).distance_to(frame*Vector2(111,217))<.01,"rotated reference")
+	photo.contours = []
+	for i in 4:
+		var a := Vector2(50*(i%2),50*floorf(i/2.))
+		var poly := Roof.rectangle(a,a+Vector2(20,20))
+		photo.contours.append(poly)
+		refs.footprints[i].polygon = frame*poly
+	var prior = photo.transform
+	photo.auto_align()
+	test(photo.transform==prior and "重复" in photo.note.text,"ambiguous repeated grid")
+	ui.plan = original
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(path))
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(photo.draft_path))
 	panel.hide()
