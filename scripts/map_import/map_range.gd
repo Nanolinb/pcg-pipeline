@@ -1,4 +1,5 @@
 extends RefCounted
+var roads := []
 var blocks := []
 var trace := PackedVector2Array()
 var tool := OptionButton.new()
@@ -23,12 +24,24 @@ func clear_trace():
 
 func reset(data):
 	blocks.clear()
+	roads.clear()
 	areas.clear()
 	active = false
 	clear_trace()
 	tool.select(0)
 	if not data is Dictionary or not data.get("blocks") is Array:
 		return
+	var lines = data.get("roads",[])
+	if lines is Array and (panel.src.local or not panel.src.origin.is_empty()):
+		for line in lines:
+			if not line is Array or line.size()<2: continue
+			var segment := PackedVector2Array()
+			for point in line:
+				if not panel.src.pair(point):
+					segment.clear()
+					break
+				segment.append(panel.src.project(point))
+			if segment.size()>1: roads.append(segment)
 	for ring in data.blocks:
 		if not ring is Array or ring.size()<3:
 			continue
@@ -47,6 +60,7 @@ func apply_region(poly:PackedVector2Array,subtract:bool,clip:bool):
 		return
 	var rejected := 0
 	var clipped := 0
+	var extra := []
 	for row in panel.src.rows:
 		if not active and not subtract and not clip:
 			row.selected = false
@@ -56,29 +70,60 @@ func apply_region(poly:PackedVector2Array,subtract:bool,clip:bool):
 		if clip:
 			if not row.selected:
 				continue
-			if pieces.size()!=1 or not row.holes.is_empty() or panel.ui.plan.map_data.get("sources",{}).has("map_"+row.key.sha256_text().left(16)):
+			if panel.ui.plan.map_data.get("sources",{}).has("map_"+row.key.sha256_text().left(16)) or row.get("estimate",false):
 				rejected += 1
 				continue
-			var candidate:Dictionary = row.duplicate(true)
-			candidate.poly = pieces[0]
-			var f = panel.src.footprint(candidate,panel.sample.selected)
-			if not f or not f.validation_errors().is_empty() or not f.interior_design.stairs.is_empty():
+			var candidates := clip_row(row,pieces)
+			if candidates.is_empty():
 				rejected += 1
 				continue
-			var shell := PCGBuildingMeshFactory.thick_shell(f.normalized_polygon(),f.height(),.18)
-			if not shell.errors.is_empty():
-				rejected += 1
-				continue
-			row.poly = f.normalized_polygon()
+			row.merge(candidates[0],true)
+			extra.append_array(candidates.slice(1))
 			clipped += 1
 		else:
 			row.selected = not subtract
+	panel.src.rows.append_array(extra)
 	if not clip:
 		active = true
 	areas.append([poly,subtract])
 	panel.refresh()
 	if clip:
 		panel.issues.text = "裁切 %d 栋 · 保留复杂或已编辑轮廓 %d 栋\n" % [clipped,rejected]+panel.issues.text
+
+# A partial courtyard becomes a notch. Disconnected outputs stay separate.
+# Validate the complete set before replacing any part of the original row.
+func clip_row(row:Dictionary,pieces:Array) -> Array:
+	var shapes := []
+	for part in pieces:
+		var todo := [part]
+		for hole in row.holes:
+			var remaining := []
+			for shape in todo:
+				if Geometry2D.clip_polygons(hole,shape).is_empty():
+					remaining.append(shape)
+				else:
+					remaining.append_array(Geometry2D.clip_polygons(shape,hole))
+			todo = remaining
+		shapes.append_array(todo)
+	shapes.sort_custom(func(a,b):return a[0].x<b[0].x if a[0].x!=b[0].x else a[0].y<b[0].y)
+	var result := []
+	for shape in shapes:
+		var candidate:Dictionary = row.duplicate(true)
+		candidate.poly = shape
+		candidate.holes = row.holes.filter(func(hole):return Geometry2D.clip_polygons(hole,shape).is_empty())
+		candidate.props = candidate.props.duplicate(true)
+		candidate.props.pcg_clipped_from = row.key
+		candidate.props.pcg_original_rings = row.rings
+		if not result.is_empty():
+			candidate.key += "/part"+str(result.size()+1)
+			candidate.label += " · "+str(result.size()+1)
+		var f = panel.src.footprint(candidate,panel.sample.selected)
+		if not f or not f.validation_errors().is_empty(): return []
+		for wing in f.fused_sections if f.is_fused() else [f]:
+			if not panel.src.shell_fits(wing): return []
+		candidate.poly = f.normalized_polygon()
+		result.append(candidate)
+	return result
 
 func input(event) -> bool:
 	if tool.selected==0 or (panel.src.rows.is_empty() and panel.src.zones.is_empty()):
@@ -128,6 +173,8 @@ func rect(end:Vector2) -> PackedVector2Array:
 	return PackedVector2Array([start,Vector2(end.x,start.y),end,Vector2(start.x,end.y)])
 
 func draw(canvas,transform:Transform2D):
+	for road in roads:
+		canvas.draw_polyline(transform*road,Color("788daaa0"),1.5,true)
 	if tool.selected==3:
 		for poly in blocks:
 			canvas.draw_polyline(transform*poly,Color("7297b5"),2,true)

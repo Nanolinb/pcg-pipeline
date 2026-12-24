@@ -1,4 +1,6 @@
 extends VBoxContainer
+const CACHE := "user://map-overture.geojson"
+var cache_path := CACHE
 var fields := []
 var host
 var pid := -1
@@ -24,6 +26,10 @@ func setup(panel):
 	action.tooltip_text = "联网获取建筑与道路，仅使用输入范围。初次运行需 uv 和网络。"
 	add_child(action)
 	action.pressed.connect(query)
+	var offline := Button.new()
+	offline.text = "打开上次在线查询 · 离线副本"
+	offline.pressed.connect(restore)
+	add_child(offline)
 	set_process(false)
 
 func query():
@@ -63,7 +69,12 @@ func _exit_tree():
 	stop()
 
 func _process(_dt):
-	if OS.is_process_running(pid) and Time.get_ticks_msec()-started<120000:
+	if pid<=0: return
+	if Time.get_ticks_msec()-started>=120000:
+		stop()
+		host.notice.text = "查询超时，请打开离线副本"
+		return
+	if OS.is_process_running(pid):
 		return
 	stop()
 	if not FileAccess.file_exists(path):
@@ -74,4 +85,24 @@ func _process(_dt):
 	if not data is Dictionary or data.has("error"):
 		host.notice.text = str(data.get("error","查询失败")) if data is Dictionary else "查询失败"
 		return
+	accept(data)
+
+func accept(data):
+	if not data is Dictionary or not data.get("features") is Array or data.features.is_empty():
+		host.notice.text = "范围内没有建筑，保留当前预览和离线副本"
+		return
 	host.load_data(data,"Overture Maps · "+str(data.get("release","")))
+	if not host.src.rows.is_empty():
+		var result = PCGAtomicStore.new().save(cache_path,JSON.stringify(data,"",true,true))
+		if result.error!="": host.notice.text = result.error
+
+func restore():
+	if not FileAccess.file_exists(cache_path):
+		host.notice.text = "尚无离线副本"
+		return
+	var data = JSON.parse_string(FileAccess.get_file_as_string(cache_path))
+	if not data is Dictionary or not data.get("features") is Array:
+		host.notice.text = "离线副本损坏"
+		return
+	host.load_data(data,"Overture Maps · "+str(data.get("release","")))
+	host.filename.text = "离线 · "+host.filename.text
