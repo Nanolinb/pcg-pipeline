@@ -96,7 +96,9 @@ static func measure(root:Node3D,f,totals:Dictionary):
 	if root.has_node("RoofSurface"):
 		var mesh := root.get_node("RoofSurface")
 		var key := String(mesh.get_meta("roof_kind"))
-		totals.area_m2[key] = totals.area_m2.get(key,0.)+float(mesh.get_meta("roof_area"))
+		var areas:Dictionary = mesh.get_meta("roof_areas",{key:mesh.get_meta("roof_area")})
+		for kind in areas:
+			totals.area_m2[kind] = totals.area_m2.get(kind,0.)+float(areas[kind])
 		totals.zones += int(mesh.get_meta("roof_zones"))
 	elif not f.is_fused() and not preload("res://scripts/building/roof.gd").pitched(f.roof):
 		totals.area_m2.flat = totals.area_m2.get("flat",0.)+absf(PCGBuildingFootprint.signed_area(f.normalized_polygon()))

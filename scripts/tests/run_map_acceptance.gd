@@ -29,6 +29,7 @@ func run():
 	regions()
 	images()
 	limits()
+	await roofs()
 	ui.queue_free()
 	await process_frame
 	print("MAP_ACCEPTANCE: ","PASS" if failed==0 else "FAIL"," checks=",checks," failed=",failed)
@@ -288,3 +289,52 @@ func limits():
 	var split = parse([feature("base",rect(0,0,10,20),{"levels":3}),feature("new",rect(10,0,10,20),{"levels":3})])
 	var diff = split.prepare(restored.plan,true,0,true)
 	test(diff.added+diff.updated==0 and restored.plan.footprints[0].floors==2,"split ambiguity")
+
+func roofs():
+	var hangar := PackedVector2Array([Vector2.ZERO,Vector2(36,0),Vector2(36,12),Vector2(9,12),Vector2(9,19),Vector2(0,19)])
+	var config := {"type":"arch","rise":4.}
+	var before := Roof.zones(hangar,config)
+	hangar[3].x = 14
+	hangar[4].x = 14
+	var after := Roof.zones(hangar,config)
+	test(before.size()==2 and after.size()==2 and Roof.BOUNDS.polygon_bounds(before[0])==Roof.BOUNDS.polygon_bounds(after[0]),"unchanged arch")
+	var rotated := Transform2D(.26,Vector2(200,100))*hangar
+	test(Roof.zones(rotated,config).size()==2,"rotation stable auto split")
+	var poly := Roof.rectangle(Vector2.ZERO,Vector2(30,20))
+	var cuts := [Roof.divider(poly,Vector2(0,6),Vector2(30,14)),Roof.divider(poly,Vector2(12,0),Vector2(12,20))]
+	config.merge({"split":"manual","cuts":cuts,"styles":{"0":{"type":"hip"},"2":{"type":"shed"}}})
+	var zones := Roof.zones(poly,config)
+	test(zones.size()==4,"crossing manual cuts")
+	var f = wing("mixed",Rect2(0,0,30,20),3.)
+	f.roof = config
+	var result = ui.generator.build_building(f,"a",ui.catalog)
+	test(result.errors.is_empty(),"mixed mesh "+str(result.errors))
+	if result.root:
+		var roof = result.root.get_node("RoofSurface")
+		var triangles:PackedVector3Array = roof.mesh.get_faces()
+		var area := 0.
+		for i in range(0,triangles.size(),3):
+			area += absf((triangles[i+1]-triangles[i]).cross(triangles[i+2]-triangles[i]).y)*.5
+		test(absf(area-600.)<.02,"roof projection "+str(area))
+		test(roof.get_meta("roof_areas").size()==3,"area by local type")
+		var hull = result.root.get_node("RoofCollision").get_child(0).shape
+		test(hull.get_faces().size()==triangles.size(),"collision follows seams")
+		result.root.free()
+	var plan := PCGBuildingPlan.new()
+	plan.footprints.append(f)
+	test(ui._replace_plan(plan,"mixed roof"),"mixed roof apply")
+	var file := temp+"-mixed.json"
+	test(Doc.save(ui.plan,ui.catalog,file)=="" and Doc.revision(Doc.read(ui.catalog,file).plan)==Doc.revision(ui.plan),"mixed roof persisted")
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(file))
+	ui.selected_id = f.id
+	var dlg = preload("res://scripts/building/roof_editor.gd").new()
+	dlg.edit(ui)
+	await process_frame
+	test(dlg.cuts.size()==2 and dlg.styles.size()==2,"restore zone editor")
+	if DisplayServer.get_name()!="headless":
+		await process_frame
+		RenderingServer.force_draw(true)
+		dlg.get_texture().get_image().save_png(OS.get_environment("TMPDIR").path_join("zones.png"))
+	dlg.remove_cut()
+	test(dlg.cuts.size()==1 and Roof.zones(poly,dlg.config()).size()==2,"merge by removing divider")
+	dlg.hide()

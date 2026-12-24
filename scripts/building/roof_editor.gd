@@ -18,6 +18,14 @@ var choices := []
 var stair := {}
 var horizontal := false
 var ready_ui := false
+var selector := OptionButton.new()
+var local_type := OptionButton.new()
+var local_title := Label.new()
+var selected_zone := 0
+var cuts := []
+var styles := {}
+var revision := ""
+const Doc = preload("res://scripts/building/plan_document.gd")
 var bounds := Rect2()
 var factor := 1.
 var origin := Vector2.ZERO
@@ -25,6 +33,7 @@ var start := Vector2.ZERO
 
 func edit(owner_ui):
 	ui = owner_ui
+	revision = Doc.revision(ui.plan)
 	host = ui.plan.get_footprint(ui.selected_id)
 	if not host:
 		ui.status_label.text = "请先选中建筑"
@@ -33,6 +42,10 @@ func edit(owner_ui):
 	target = ui._route_target()
 	if not target: target = host.fused_sections[0]
 	var r:Dictionary = target.roof
+	cuts = r.get("cuts",[]).duplicate(true)
+	styles = r.get("styles",{}).duplicate(true)
+	if cuts.is_empty() and r.get("split","")=="manual":
+		cuts.append([PI*.5 if r.get("horizontal",false) else 0.,r.get("cut",.5)])
 	title = "屋顶结构   /   "+String(host.id)
 	get_cancel_button().text = "取消"
 	ok_button_text = "应用屋顶"
@@ -83,7 +96,10 @@ func edit(owner_ui):
 		split.add_item(text)
 	split.select(["auto","whole","manual"].find(r.get("split","auto")))
 	horizontal = r.get("horizontal",false)
-	split.item_selected.connect(func(_index): refresh())
+	split.item_selected.connect(func(_index):
+		styles.clear()
+		select_zone(0)
+		refresh())
 	grid.add_child(split)
 	for text in ["封闭顶板","顶层挑空","可进入阁楼"]:
 		space.add_item(text)
@@ -97,6 +113,30 @@ func edit(owner_ui):
 		opt[0].toggled.connect(func(_v): refresh())
 	group.visible = host.is_fused()
 	all_wings.visible = group.visible
+	var controls := HBoxContainer.new()
+	controls.add_theme_constant_override("separation",10)
+	stack.add_child(controls)
+	selector.custom_minimum_size.x = 115
+	controls.add_child(selector)
+	list_cuts()
+	selector.item_selected.connect(func(i): fields.cut.set_value_no_signal(cuts[i][1]))
+	fields.cut.value_changed.connect(func(value):
+		if selector.selected>=0:
+			cuts[selector.selected][1] = value
+			refresh())
+	var remove := Button.new()
+	remove.text = "移除选中分界"
+	remove.pressed.connect(remove_cut)
+	controls.add_child(remove)
+	controls.add_child(local_title)
+	local_type.add_item("跟随整体屋型")
+	for name_text in Roof.LABELS.slice(1): local_type.add_item(name_text)
+	local_type.item_selected.connect(func(i):
+		if i==0: styles.erase(str(selected_zone))
+		else: styles[str(selected_zone)] = {"type":Roof.TYPES[i]}
+		refresh())
+	controls.add_child(local_type)
+	select_zone(0)
 	notice.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	notice.custom_minimum_size = Vector2(620,76)
 	stack.add_child(notice)
@@ -105,7 +145,7 @@ func edit(owner_ui):
 		if not visible: queue_free())
 	ready_ui = true
 	refresh()
-	popup_centered_clamped(Vector2i(730,520))
+	popup_centered_clamped(Vector2i(760,586))
 
 func draw_icon(b:Button,index:int):
 	var points := PackedVector2Array()
@@ -122,6 +162,8 @@ func draw_icon(b:Button,index:int):
 
 func config() -> Dictionary:
 	var r := {"space":["closed","open","attic"][space.selected],"type":Roof.TYPES[kind],"group":group.button_pressed,"horizontal":horizontal,"split":["auto","whole","manual"][split.selected]}
+	if split.selected==2 and not cuts.is_empty() and kind!=0: r.cuts = cuts.duplicate(true)
+	if not styles.is_empty() and kind!=0: r.styles = styles.duplicate(true)
 	for key in fields:
 		r[key] = fields[key].value
 	return r
@@ -134,34 +176,108 @@ func draw_plan():
 	var tr := Transform2D(Vector2.RIGHT*factor,Vector2.DOWN*factor,origin)
 	preview.draw_rect(Rect2(Vector2.ZERO,preview.size),Color("152631"))
 	var r := config()
-	for zone in Roof.zones(poly,r):
-		preview.draw_colored_polygon(tr*zone,Color("365e67"))
+	var parts := Roof.zones(poly,r)
+	for i in parts.size():
+		var zone:PackedVector2Array = parts[i]
+		var active := Roof.local_config(r,i)
+		preview.draw_colored_polygon(tr*zone,Color("487983" if i==selected_zone else "284552"))
 		if kind!=0:
-			for patch in Roof.patches(zone,r):
+			for patch in Roof.patches(zone,active):
 				var line:PackedVector2Array = tr*patch.poly
 				line.append(line[0])
 				preview.draw_polyline(line,Color("6da59f"),1,true)
 		var edge:PackedVector2Array = tr*zone
 		edge.append(edge[0])
 		preview.draw_polyline(edge,Color("83e8ca"),2,true)
+		if parts.size()>1:
+			var center:Vector2 = tr*Roof.BOUNDS.polygon_bounds(zone).get_center()
+			preview.draw_string(ThemeDB.fallback_font,center-Vector2(30,-5),str(i+1)+" "+Roof.LABELS[Roof.TYPES.find(active.type)],HORIZONTAL_ALIGNMENT_CENTER,60,13,Color.WHITE)
 	if not stair.is_empty():
 		preview.draw_colored_polygon(tr*stair.zone,Color("fbbe65"))
 		preview.draw_line(tr*stair.a,tr*stair.b,Color("7b501d"),2,true)
 		preview.draw_circle(tr*stair.b,4,Color.WHITE)
-	preview.draw_string(ThemeDB.fallback_font,Vector2(14,preview.size.y-12),"拖一条横线或竖线划分屋面",HORIZONTAL_ALIGNMENT_LEFT,-1,14,Color("9ab4c4"))
+	preview.draw_string(ThemeDB.fallback_font,Vector2(14,preview.size.y-12),"拖线拆区 · Shift 重画分界 · 点选区域改屋型",HORIZONTAL_ALIGNMENT_LEFT,-1,14,Color("9ab4c4"))
+
+func list_cuts():
+	selector.clear()
+	for i in cuts.size():
+		selector.add_item("分界 %d" % (i+1))
+	if not cuts.is_empty():
+		selector.select(cuts.size()-1)
+		fields.cut.set_value_no_signal(cuts[-1][1])
+
+# Keep existing local styles when splitting. On merge, prefer the style
+# occupying the largest area of the new region. All changes are still a draft.
+func redistribute(previous:Array,parts:Array):
+	if styles.is_empty(): return
+	var next := {}
+	for i in parts.size():
+		var best := 0.
+		var owner := -1
+		for j in previous.size():
+			var area := 0.
+			for overlap in Geometry2D.intersect_polygons(parts[i],previous[j]):
+				area += absf(PCGBuildingFootprint.signed_area(overlap))
+			if area>best:
+				owner = j
+				best = area
+		if styles.has(str(owner)): next[str(i)] = styles[str(owner)].duplicate()
+	styles = next
+
+func remove_cut():
+	if cuts.is_empty() or split.selected!=2: return
+	var poly:PackedVector2Array = target.normalized_polygon()
+	var previous := Roof.zones(poly,config())
+	cuts.remove_at(selector.selected)
+	list_cuts()
+	if cuts.is_empty(): split.select(1)
+	redistribute(previous,Roof.zones(poly,config()))
+	select_zone(0)
+	refresh()
+
+func select_zone(index:int):
+	selected_zone = index
+	local_title.text = "区域 %d" % (index+1)
+	local_type.select(Roof.TYPES.find(styles.get(str(index),{}).get("type","flat")))
+	preview.queue_redraw()
 
 func cut_input(event):
-	if event is InputEventMouseButton and event.button_index==MOUSE_BUTTON_LEFT:
-		if event.pressed:
-			start = event.position
-		elif start.distance_to(event.position)>5:
-			var delta:Vector2 = (event.position-start).abs()
-			horizontal = delta.x>delta.y
-			var point:Vector2 = ((event.position+start)*.5-origin)/factor
-			var ratio := (point-bounds.position)/bounds.size
-			split.select(2)
-			fields.cut.value = ratio.y if horizontal else ratio.x
-			refresh()
+	if not event is InputEventMouseButton or event.button_index!=MOUSE_BUTTON_LEFT: return
+	if event.pressed:
+		start = event.position
+		return
+	var poly:PackedVector2Array = target.normalized_polygon()
+	var point:Vector2 = (event.position-origin)/factor
+	if start.distance_to(event.position)<=5:
+		var parts := Roof.zones(poly,config())
+		for index in parts.size():
+			if Geometry2D.is_point_in_polygon(point,parts[index]):
+				select_zone(index)
+				break
+		return
+	var line := Roof.divider(poly,(start-origin)/factor,point)
+	var next := cuts.duplicate(true)
+	if event.shift_pressed and selector.selected>=0:
+		next[selector.selected] = line
+	elif next.size()<12:
+		next.append(line)
+	else:
+		notice.text = "最多 12 条分界线"
+		return
+	var pieces := Roof.sliced(poly,next)
+	if pieces.size()<=cuts.size()+1 and next.size()>cuts.size():
+		notice.text = "分界未分开屋面，请调整位置"
+		return
+	var selection := selector.selected
+	if next.size()>cuts.size(): redistribute(Roof.zones(poly,config()),pieces)
+	cuts = next
+	split.select(2)
+	list_cuts()
+	if event.shift_pressed and selection>=0:
+		selector.select(selection)
+		fields.cut.set_value_no_signal(line[1])
+	select_zone(0)
+	refresh()
 
 func change(f) -> String:
 	var before:float = f.height()+Roof.rise(f.roof)
@@ -181,6 +297,8 @@ func refresh():
 		choices[i].queue_redraw()
 	preview.queue_redraw()
 	space.disabled = kind==0
+	selector.disabled = split.selected!=2 or cuts.is_empty()
+	local_type.disabled = kind==0
 	for key in fields:
 		fields[key].editable = kind!=0 and (key!="bays" or kind==4) and (key!="cut" or split.selected==2)
 	var draft = target.duplicate(true)
@@ -202,6 +320,9 @@ func refresh():
 	get_ok_button().disabled = issue!=""
 
 func apply():
+	if Doc.revision(ui.plan)!=revision:
+		notice.text = "原方案已变化，请重开屋顶预览"
+		return
 	var next = ui.plan.duplicate(true)
 	var parent = next.get_footprint(host.id)
 	for f in parent.fused_sections if parent.is_fused() else [parent]:
