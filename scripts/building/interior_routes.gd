@@ -427,7 +427,7 @@ static func _padded(route: Dictionary, pad: float) -> Dictionary:
 
 static func _clear(flight: Dictionary, out: Dictionary) -> bool:
 	var full := _padded(flight,LANDING)
-	if not _free(flight,out.halls) or not _free(full,out.walls):
+	if not _free(flight,out.halls) or not _free(full,out.walls) or not _free(full,out.get("ports",[])):
 		return false
 	var below: Dictionary = out.incoming
 	if below.is_empty() or (flight.a.is_equal_approx(below.a) and flight.b.is_equal_approx(below.b) and is_equal_approx(flight.width,below.width)):
@@ -437,6 +437,12 @@ static func _clear(flight: Dictionary, out: Dictionary) -> bool:
 static func _solve_floor(f,spec: Dictionary,incoming: Dictionary,up: bool,attic := false) -> Dictionary:
 	var out := _empty()
 	out.incoming = incoming
+	if attic:
+		out.ports = f.attic_ports
+		for port in out.ports:
+			if not incoming.is_empty() and not _free(port,[incoming]):
+				return _empty("下层梯洞与廊桥入口冲突，请调整下层楼梯")
+			out.zones.append(port.zone)
 	if not spec.stairs is Array or not spec.halls is Array or not spec.walls is Array or spec.halls.size()>12 or spec.walls.size()>32:
 		return _empty("每层最多 12 段通道、32 段隔墙")
 	for field in ["halls","walls"]:
@@ -456,6 +462,8 @@ static func _solve_floor(f,spec: Dictionary,incoming: Dictionary,up: bool,attic 
 				route = line(f,coords,AISLE[spec.use])
 				if route.a.distance_to(route.b)<.5 or not _fits(f,route,0):
 					return _empty(HALL_ERROR)
+			if wall and attic and not _free(route,out.ports):
+				return _empty("保留手绘墙 · 请为廊桥预留入口")
 			if wall and not _free(route,out.halls):
 				return _empty("隔墙不能截断通道")
 			if not incoming.is_empty() and not _free(route,[_padded(incoming,LANDING if wall else 0.)]):
@@ -475,6 +483,8 @@ static func _solve_floor(f,spec: Dictionary,incoming: Dictionary,up: bool,attic 
 			return _empty("梯段至少 %.2f m，箭头指向上层" % (count*.21))
 		if not _fits(f,flight,LANDING):
 			return _empty("梯段须在内墙内，起止各留 0.48 m 平台")
+		if attic and not _free(_padded(flight,LANDING),out.ports):
+			return _empty("保留手绘梯 · 请避开廊桥入口")
 		if not _clear(flight,out):
 			return _empty("楼梯与通道、隔墙或下层梯洞冲突")
 		if attic:
@@ -510,14 +520,21 @@ static func _auto_stair(f,count: int,width: float,out: Dictionary,patches := [])
 			if not patches.is_empty():
 				var center := Roof.BOUNDS.polygon_bounds(p).get_center()
 				offsets.append((center-a).dot(n))
-			for dist in offsets:
-				var mid: Vector2 = (a+b)*.5+n*dist
-				var flight := line(f,encode(f,mid-axis*run*.5,mid+axis*run*.5),span)
-				if _fits(f,flight,LANDING) and _clear(flight,out):
+			var shifts := [0.]
+			if not patches.is_empty():
+				shifts.append_array([-.25,.25])
+			for shift in shifts:
+				for dist in offsets:
+					var mid:Vector2 = (a+b)*.5+n*dist+axis*(a.distance_to(b)-run-1.4)*shift
+					var delta := axis*run*.5
+					var flight := line(f,encode(f,mid-delta,mid+delta),span)
+					if not _fits(f,flight,LANDING) or not _clear(flight,out): continue
 					flight.folded = folded
-					if not patches.is_empty() and Roof.headroom(flight,flight_parts(flight,-f.floor_height,0),patches)<1.999:
-						continue
-					return flight
+					if patches.is_empty(): return flight
+					for direction in [flight,line(f,encode(f,mid+delta,mid-delta),span)]:
+						direction.folded = folded
+						if Roof.headroom(direction,flight_parts(direction,-f.floor_height,0),patches)>=1.999:
+							return direction
 	return {}
 
 static func flight_parts(route: Dictionary,low: float,high: float) -> Array:

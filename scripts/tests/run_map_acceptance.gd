@@ -30,6 +30,7 @@ func run():
 	images()
 	limits()
 	await roofs()
+	await access()
 	ui.queue_free()
 	await process_frame
 	print("MAP_ACCEPTANCE: ","PASS" if failed==0 else "FAIL"," checks=",checks," failed=",failed)
@@ -338,3 +339,84 @@ func roofs():
 	dlg.remove_cut()
 	test(dlg.cuts.size()==1 and Roof.zones(poly,dlg.config()).size()==2,"merge by removing divider")
 	dlg.hide()
+
+func clearance_probe(model:Node3D,steps:Array,tag:String):
+	root.add_child(model)
+	model.position = Vector3(1400,0,1500)
+	await physics_frame
+	await physics_frame
+	var space := model.get_world_3d().direct_space_state
+	var checked := 0
+	var bad := 0
+	for part in steps:
+		for side in [-.42,0.,.42]:
+			var sample:Vector3 = model.global_position+part.center+part.basis*Vector3(0,part.size.y*.5,side*part.size.z)
+			var floor_hit := space.intersect_ray(PhysicsRayQueryParameters3D.create(sample+Vector3.UP*.04,sample-Vector3.UP*.04))
+			var above := space.intersect_ray(PhysicsRayQueryParameters3D.create(sample+Vector3.UP*.02,sample+Vector3.UP*1.998))
+			if not above.is_empty() or floor_hit.is_empty():
+				bad += 1
+				if bad<3: print("BLOCK ",tag," ",sample," floor=",not floor_hit.is_empty()," overhead=",above.get("position")," ",above.get("collider"))
+			checked += 1
+	test(bad==0 and checked>=12,tag+" clearance "+str(bad)+"/"+str(checked))
+	print("PHYSICS ",tag," probes=",checked," blocked=",bad)
+	model.free()
+
+func access():
+	var f = wing("loft",Rect2(0,0,16,14),3.)
+	f.floors = 1
+	f.roof = {"type":"gable","rise":4.,"space":"attic"}
+	var routes := Routes.solve(f)
+	test(routes.error=="","attic available")
+	if routes.error!="": return
+	var flight:Dictionary = routes.levels[-1].stair
+	var steps := Routes.flight_parts(flight,0,3.)
+	var exit := Roof.exit_area(flight)
+	for i in 8:
+		var slice := exit.duplicate()
+		slice.size.x = .3
+		slice.center += Vector3.UP*3.+exit.basis*Vector3((i-3.5)*.3,0,0)
+		steps.append(slice)
+	var model = ui.generator.build_building(f,"loft",ui.catalog)
+	test(model.errors.is_empty(),"loft mesh")
+	if model.root: await clearance_probe(model.root,steps,"attic")
+	var port := PCGSkybridgeConnector.new()
+	port.floor = 0
+	port.id = "exit"
+	port.building_id = f.id
+	var site := PCGBuildingPlan.new()
+	site.footprints.append(f)
+	site.connectors.append(port)
+	var gesture := Routes.encode(f,Vector2(8,.85),Vector2(8,5.85))
+	f.interior_design.levels = {"0":{"stairs":gesture}}
+	test(f.validation_errors().is_empty(),"hand stair without bridge")
+	test("廊桥" in str(site.validation_errors()) and f.interior_design.levels["0"].stairs==gesture,"protected hand stair near bridge")
+	f.interior_design.erase("levels")
+	f.roof = {"type":"arch","rise":6.,"space":"attic"}
+	site.connectors.clear()
+	test(site.validation_errors().is_empty() and f.attic_ports.is_empty(),"clear detached bridge")
+	var first := Routes.solve(f)
+	if first.error=="":
+		var old:Dictionary = first.levels[0].stair
+		site.connectors.append(port)
+		test(site.validation_errors().is_empty() and f.attic_ports.size()==1,"reserve bridge")
+		var updated := Routes.solve(f)
+		test(not Routes._free(old,f.attic_ports) and updated.error=="" and Routes._free(updated.levels[0].stair,f.attic_ports),"bridge relocates automatic stair")
+	else: test(false,first.error)
+	var gen := PCGBuildingInteriorGenerator.new()
+	var low = wing("A",Rect2(0,0,12,12),2.6)
+	for folded in [false,true]:
+		var upper = wing("B",Rect2(12,0,5.6,20) if folded else Rect2(12,0,12,12),6.6 if folded else 4.8)
+		var group := PCGBuildingFootprint.new()
+		group.id = "joined"
+		group.polygon = Geometry2D.merge_polygons(low.polygon,upper.polygon)[0]
+		group.fused_sections = [low,upper]
+		group.fused_floor_offsets = PackedInt32Array([0,0])
+		group.floors = 2
+		var pad := gen._safe_landing(low,upper)
+		if pad.is_empty():
+			test(false,"missing portal")
+			continue
+		var resolved := gen._through_wall(pad,low,upper,2.6,upper.floor_height,upper.floor_height-2.6)
+		var built = ui.generator.build_building(group,"wing",ui.catalog)
+		test(built.errors.is_empty() and built.root.get_meta("floor_connection_count")==1,"connected wings "+str(built.errors))
+		if built.root: await clearance_probe(built.root,resolved.parts,"return" if folded else "straight")

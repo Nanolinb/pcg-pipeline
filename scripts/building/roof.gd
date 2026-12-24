@@ -384,9 +384,8 @@ static func clearance_patches(f) -> Array:
 		out.append([zone,patches(outer,local_config(r,z))])
 	return out
 
-# The roof is affine on each patch. Its minimum above a rectangular tread
-# occurs at a vertex of the clipped tread, including ridge intersections.
-static func headroom(flight:Dictionary,steps:Array,parts:Array) -> float:
+# A landing followed by a full-width standing area, in the top slab frame.
+static func exit_area(flight:Dictionary) -> Dictionary:
 	var axis:Vector2 = (flight.b-flight.a).normalized()
 	var width:float = flight.width
 	var end:Vector2 = flight.b
@@ -394,15 +393,19 @@ static func headroom(flight:Dictionary,steps:Array,parts:Array) -> float:
 		width = (width-.08)*.5
 		end = flight.a+Vector2(-axis.y,axis.x)*(width+.08)*.5
 		axis = -axis
-	var reach := 1.2
-	steps.append({"basis":Basis(Vector3.UP,-axis.angle()),"size":Vector3(reach,0,width),
-		"center":Vector3(end.x,0,end.y)+Vector3(axis.x,0,axis.y)*reach*.5})
+	var reach := 2.4
+	return {"basis":Basis(Vector3.UP,-axis.angle()),"size":Vector3(reach,0,width),
+		"center":Vector3(end.x,0,end.y)+Vector3(axis.x,0,axis.y)*reach*.5}
+
+# Roof height is affine on each patch, so check every clipped corner.
+static func headroom(flight:Dictionary,steps:Array,parts:Array) -> float:
+	var path := steps+[exit_area(flight)]
 	for zone in parts:
 		if not Geometry2D.clip_polygons(flight.zone,zone[0]).is_empty(): continue
 		var inner := Geometry2D.offset_polygon(zone[0],-.18,Geometry2D.JOIN_MITER)
 		if inner.is_empty(): continue
 		var minimum := INF
-		for step in steps:
+		for step in path:
 			var rect := PackedVector2Array()
 			for corner in [Vector2(-1,-1),Vector2(1,-1),Vector2.ONE,Vector2(-1,1)]:
 				var world:Vector3 = step.center+step.basis*Vector3(step.size.x*corner.x*.5,0,step.size.z*corner.y*.5)

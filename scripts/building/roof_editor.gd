@@ -288,6 +288,7 @@ func change(f) -> String:
 		if not storey.button_pressed:
 			f.floor_height = (before-Roof.rise(r))/f.floors
 	f.roof = r
+	f.resolve_attic_ports(ui.plan.connectors_for_building(host.id),host if host.is_fused() else null)
 	return " / ".join(f.validation_errors())
 
 func refresh():

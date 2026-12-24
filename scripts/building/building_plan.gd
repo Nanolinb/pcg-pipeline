@@ -20,6 +20,7 @@ func validation_errors() -> PackedStringArray:
 		if footprint == null:
 			errors.append("平面包含空建筑。")
 			continue
+		footprint.resolve_attic_ports(connectors_for_building(footprint.id))
 		for issue in footprint.validation_errors():
 			errors.append("%s：%s" % [footprint.id, issue])
 		if ids.has(footprint.id):

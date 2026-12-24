@@ -64,6 +64,7 @@ func build_building(footprint: PCGBuildingFootprint, master_seed: String,
 			catalog: PCGBuildingComponentCatalog, obstacles: Array = [],
 			facade_exclusions: Array = [], terrain: PCGBuildingPlan = null,
 			connectors: Array = []) -> Dictionary:
+	footprint.resolve_attic_ports(connectors)
 	if footprint.is_fused():
 		return _build_fused(footprint, master_seed, catalog, obstacles, terrain, connectors)
 	return _build_single(footprint, master_seed, catalog, obstacles, facade_exclusions, terrain, connectors)

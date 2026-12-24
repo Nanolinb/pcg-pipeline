@@ -61,6 +61,28 @@ func height() -> float:
 		highest = maxf(highest, section.ground_elevation + section.height())
 	return highest - ground_elevation
 
+# Derived from the current plan. Never serialize bridge geometry in the building.
+var attic_ports := []
+
+func resolve_attic_ports(ports:Array,owner=null):
+	attic_ports.clear()
+	if owner==null and is_fused():
+		for section in fused_sections:
+			if section is PCGBuildingFootprint:
+				section.resolve_attic_ports(ports,self)
+		return
+	if ports.is_empty() or polygon.size()<3 or not preload("res://scripts/building/roof.gd").attic(self):
+		return
+	for port in ports:
+		if port==null or port.floor!=floors-1 or port.width<=0: continue
+		var local = port.on_wing(owner,self) if owner!=null else port
+		if local==null: continue
+		var door:Dictionary = local.anchor(self)
+		var a := Vector2(door.position.x,door.position.z)
+		var b := a-Vector2(door.outward.x,door.outward.z)*1.4
+		var routes = preload("res://scripts/building/interior_routes.gd")
+		attic_ports.append(routes.line(self,routes.encode(self,a,b),door.width))
+
 func validation_errors() -> PackedStringArray:
 	var errors := PackedStringArray()
 	var problem := preload("res://scripts/building/roof.gd").constraints(self)
