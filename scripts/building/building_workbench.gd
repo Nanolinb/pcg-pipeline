@@ -340,6 +340,7 @@ func _build_ui() -> void:
 	fusion_mode_option = _make_fusion_mode_option()
 	left.add_child(fusion_mode_option)
 	_button(left,"屋顶结构  ·  分区与高度",func(): preload("res://scripts/building/roof_editor.gd").new().edit(self))
+	_button(left,"内院  ·  拆为楼翼 / 重组整栋",func(): preload("res://scripts/map_import/courtyard.gd").toggle(self))
 	_button(left,"整栋 / 分翼编辑",func(): preload("res://scripts/map_import/courtyard.gd").edit(self))
 	interior_button = _button(left, "内部结构生成 / 侧视查看", _toggle_interior_preview)
 	interior_button.disabled = true
@@ -1650,23 +1651,11 @@ func _refresh_fused_outline(footprint: PCGBuildingFootprint) -> bool:
 	var others: Array = []
 	for index in range(1, footprint.fused_sections.size()):
 		others.append(footprint.fused_sections[index].normalized_polygon())
-	if plan.map_data.get("sources",{}).get(String(footprint.id),{}).get("geometry",[]).size()>1:
-		var shell := primary
-		var holes := 0
-		for part in others:
-			var merged := Geometry2D.merge_polygons(shell,part)
-			var outside := 0
-			for ring in merged:
-				if Geometry2D.is_polygon_clockwise(ring):
-					holes += 1
-				else:
-					shell = ring
-					outside += 1
-			if outside!=1:
-				return false
-		if holes!=1:
-			return false
-		footprint.polygon = shell
+	var rings:Array = plan.map_data.get("sources",{}).get(String(footprint.id),{}).get("geometry",[])
+	if rings.size()>1:
+		var exterior := preload("res://scripts/map_import/courtyard.gd").outline(footprint.fused_sections,rings.size()-1)
+		if exterior.is_empty(): return false
+		footprint.polygon = exterior
 		return true
 	if not FootprintGeometryOps.can_fuse(primary, others):
 		return false

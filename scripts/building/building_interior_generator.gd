@@ -61,7 +61,7 @@ func build(section_resources: Array) -> Dictionary:
 				if seen.has(key):
 					continue
 				seen[key] = true
-				var flight := _make_steps(overlap,low,high,touching,delta)
+				var flight := _through_wall(overlap,first,second,low,high,delta) if touching else _make_steps(overlap,low,high,false,delta)
 				var steps: Array = flight.get("parts",[])
 				if steps.is_empty():
 					warnings.append("%s / %s 缺少错层楼梯空间" % [first.id,second.id])
@@ -72,6 +72,9 @@ func build(section_resources: Array) -> Dictionary:
 				if not cuts.has(cut_key):
 					cuts[cut_key] = []
 				cuts[cut_key].append(cut)
+				if flight.has("entry"):
+					cuts[cut_key].append(flight.entry)
+					reserved.append(flight.entry)
 				reserved.append(cut)
 				var visual := MeshInstance3D.new()
 				visual.name = "FloorSteps_%s_%s_%d" % [first.id, second.id, connections]
@@ -80,6 +83,7 @@ func build(section_resources: Array) -> Dictionary:
 				visual.set_meta("structure_kind", &"floor_steps")
 				visual.set_meta("from_elevation", low)
 				visual.set_meta("zone",cut)
+				visual.set_meta("folded",flight.get("folded",false))
 				visual.set_meta("to_elevation", high)
 				visual.set_meta("sections", [String(first.id), String(second.id)])
 				root.add_child(visual)
@@ -332,17 +336,82 @@ func _make_steps(overlap: PackedVector2Array,low: float,high: float,touching: bo
 				return {"zone":zone,"parts":Routes.parts(route,low,high,true)}
 	return {}
 
-# Give edge-contact fusions a landing centred on the shared segment.
-func _safe_landing(first,second) -> PackedVector2Array:
+# Always choose the same opening when solving the two sides independently.
+# Run into the taller storey, so its shared wall stays clear at the lower deck.
+func _through_wall(pad:PackedVector2Array,first,second,low:float,high:float,delta:float) -> Dictionary:
+	var upper = second if delta>0 else first
+	var toward:Vector2 = (pad[0]-pad[3]).normalized()*signf(delta)
+	var side := Vector2(-toward.y,toward.x)
+	var mid := (pad[0]+pad[2])*.5
+	var count := ceili((high-low)/MAX_STEP_RISE)
+	var occupied := _blocked_zones(upper)
+	for folded in [false,true]:
+		var span := 1.88 if folded else .9
+		for tread in [.26,.235,.21]:
+			var length:float = (.48+ceili(count*.5)*tread) if folded else count*tread
+			var offset := side*.49 if folded else Vector2.ZERO
+			# The lower threshold bridges the wall thickness to the first step.
+			var start := mid+toward*.22+offset
+			var finish := start+toward*length
+			var half := side*span*.5
+			var zone := PackedVector2Array([start-half,finish-half,finish+half,start+half])
+			var end := finish+toward*(.2 if folded else .8)
+			var safe := PackedVector2Array([start-half,end-half,end+half,start+half])
+			if not Geometry2D.clip_polygons(safe,upper.normalized_polygon()).is_empty(): continue
+			if occupied.any(func(obstacle): return not Geometry2D.intersect_polygons(obstacle,safe).is_empty()): continue
+			if folded:
+				var exit_center := mid+side*.98
+				var walk := PackedVector2Array([exit_center-side*.45+toward*.2,exit_center+side*.45+toward*.2,
+					exit_center+side*1.3+toward*.2,exit_center+side*1.3+toward*1.2,exit_center-side*.45+toward*1.2])
+				# Reserve a landing in front of the return flight, on the high side.
+				var shift := toward*.98
+				for k in zone.size(): zone[k] += shift
+				start += shift
+				finish += shift
+				if not Geometry2D.clip_polygons(zone,upper.normalized_polygon()).is_empty() or not Geometry2D.clip_polygons(walk,upper.normalized_polygon()).is_empty(): continue
+				if occupied.any(func(obstacle):return not Geometry2D.intersect_polygons(obstacle,zone).is_empty() or not Geometry2D.intersect_polygons(obstacle,walk).is_empty()): continue
+			var route := {"a":start,"b":finish,"width":span,"folded":folded}
+			var steps := Routes.flight_parts(route,low,high)
+			var entry := mid+toward*(1.2 if folded else .22)
+			steps.append_array(Routes.parts({"a":mid-toward*.20,"b":entry,"width":.90},low-.018,low,false))
+			if folded:
+				var inner := start-side*.04
+				var outer := start-half
+				return {"zone":zone,"parts":steps,"folded":true,"entry":PackedVector2Array([outer-toward*1.1,outer,inner,inner-toward*1.1])}
+			zone[0] -= toward*.10
+			zone[3] -= toward*.10
+			return {"zone":zone,"parts":steps,"folded":false}
+	return {}
+
+func _blocked_zones(section) -> Array:
 	var blocked := []
-	for section in [first,second]:
-		var routes := Routes.solve(section)
-		for level in routes.get("levels",[]):
-			for wall in level.walls:
-				blocked.append(wall.zone)
-			if not level.stair.is_empty() and not section.interior_design.get("stairs",[]).is_empty():
-				blocked.append(level.stair.zone)
-	return _shared_landing(first.normalized_polygon(),second.normalized_polygon(),blocked)
+	var routes := Routes.solve(section)
+	for level in routes.get("levels",[]):
+		for wall in level.walls: blocked.append(wall.zone)
+		for hall in level.halls: blocked.append(hall.zone)
+		if not level.stair.is_empty(): blocked.append(level.stair.zone)
+	return blocked
+
+func _safe_landing(first,second) -> PackedVector2Array:
+	if String(first.id)>String(second.id):
+		var reverse := _safe_landing(second,first)
+		reverse.reverse()
+		return reverse
+	var blocked := _blocked_zones(first)+_blocked_zones(second)
+	var a:PackedVector2Array = first.normalized_polygon()
+	var b:PackedVector2Array = second.normalized_polygon()
+	var pad := _shared_landing(a,b,blocked)
+	if pad.is_empty(): return pad
+	var base:float = first.ground_elevation+first.floor_height
+	var target:float = second.ground_elevation+second.floor_height
+	if mini(first.floors,second.floors)>1 and absf(target-base)>.05 and absf(target-base)<=MAX_LEVEL_DELTA:
+		for attempt in 24:
+			var result := _through_wall(pad,first,second,minf(base,target),maxf(base,target),target-base)
+			if not result.is_empty(): return pad
+			blocked.append(pad)
+			pad = _shared_landing(a,b,blocked)
+			if pad.is_empty(): break
+	return pad
 
 func _shared_landing(a: PackedVector2Array,b: PackedVector2Array,blocked := []) -> PackedVector2Array:
 	for i in a.size():

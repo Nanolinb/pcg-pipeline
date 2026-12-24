@@ -27,7 +27,7 @@ static func valid_state(d: Dictionary) -> bool:
 		return false
 	for key in d.sources:
 		var record = d.sources[key]
-		if not record is Dictionary or not record.get("properties",{}) is Dictionary or not record.get("key") is String or not record.get("baseline") is Dictionary or not record.get("locks",[]) is Array:
+		if not record is Dictionary or not record.get("geometry",[]) is Array or not record.get("detached",[]) is Array or not record.get("properties",{}) is Dictionary or not record.get("key") is String or not record.get("baseline") is Dictionary or not record.get("locks",[]) is Array:
 			return false
 	return true
 
@@ -109,9 +109,6 @@ func _polygon(rings,key:String,props:Dictionary,seen:Dictionary) -> String:
 			origin = prior
 			return issues[0]
 		polys.append(f.normalized_polygon())
-	if polys.size()>2:
-		origin = prior
-		return "多内院，保留原始环待处理"
 	if props.has("pcg_zone"):
 		if props.pcg_zone=="unknown":
 			zones.append(polys[0])
@@ -156,7 +153,7 @@ func footprint(row:Dictionary, sample:int):
 	f.floor_height = h if h>0 else (body/n if body>0 and n>0 else DEFAULTS[kind][1])
 	if n!=floor(n) or body<0 or (total>0 and body<=0) or (body>0 and absf(f.height()-body)>.05):
 		return null
-	if not row.holes.is_empty() and not preload("res://scripts/map_import/courtyard.gd").divide(f,row.holes[0]):
+	if not row.holes.is_empty() and not preload("res://scripts/map_import/courtyard.gd").divide_all(f,row.holes):
 		return null
 	return f
 

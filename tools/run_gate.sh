@@ -81,6 +81,7 @@ run_logged_test "interior templates" "INTERIOR_TEMPLATES: PASS" "$GODOT_BIN" --h
 run_logged_test "wall panel unit data" "WALL_PANEL_TEST_RESULT: PASS" "$GODOT_BIN" --headless --path "$ROOT_DIR" -s scripts/tests/run_wall_panel_test.gd
 run_logged_test "native plan and L1 integration" "PLAN_INTEGRATION: PASS" "$GODOT_BIN" --headless --path "$ROOT_DIR" -s scripts/tests/run_plan_integration.gd
 run_logged_test "local GeoJSON import" "MAP_IMPORT: PASS" "$GODOT_BIN" --headless --path "$ROOT_DIR" -s scripts/tests/run_map_import.gd
+run_logged_test "map acceptance" "MAP_ACCEPTANCE: PASS" "$GODOT_BIN" --headless --path "$ROOT_DIR" -s scripts/tests/run_map_acceptance.gd
 run_logged_test "district workbench" "DISTRICT_RESULT: PASS" "$GODOT_BIN" --headless --path "$ROOT_DIR" -s scripts/tests/run_district_test.gd
 run_logged_test "skybridge network" "SKYBRIDGE_TEST_RESULT: PASS" "$GODOT_BIN" --headless --path "$ROOT_DIR" -s scripts/tests/run_skybridge_test.gd
 run_logged_test "PipeWeaver headless smoke" "PIPE_SMOKE_PASS" "$GODOT_BIN" --headless --path "$ROOT_DIR/PipeWeaver" res://tests/pipeweaver_smoke.tscn
