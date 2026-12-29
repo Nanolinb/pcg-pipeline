@@ -2,10 +2,28 @@
 class_name PCGBuildingGenerator
 extends RefCounted
 
+const Roof = preload("res://scripts/building/roof.gd")
 const Definition = preload("res://scripts/building/building_component_definition.gd")
 const MeshFactory = preload("res://scripts/building/building_mesh_factory.gd")
 const MeshBuildUtil = preload("res://addons/pcg_shared/mesh_build_util.gd")
 const InteriorGenerator = preload("res://scripts/building/building_interior_generator.gd")
+
+# Keep the exact facade queries, including rejected placements. A neighbor
+# moving within the broad phase need not invalidate a single slot.
+var _queries := []
+
+func obstacles_changed(root:Node3D,id:StringName,nearby:Array) -> bool:
+	if not root.has_meta("facade_queries"):
+		return true
+	for pair in root.get_meta("facade_queries"):
+		if _hits_obstacles(pair[0],id,nearby)!=pair[1]:
+			return true
+	return false
+
+func _test_obstacle(bounds:AABB,id:StringName,obstacles:Array) -> bool:
+	var blocked := _hits_obstacles(bounds,id,obstacles)
+	_queries.append([bounds,blocked])
+	return blocked
 
 func build_plan(plan: PCGBuildingPlan, catalog: PCGBuildingComponentCatalog) -> Dictionary:
 	var errors := plan.validation_errors()
@@ -20,7 +38,7 @@ func build_plan(plan: PCGBuildingPlan, catalog: PCGBuildingComponentCatalog) -> 
 	var component_count := 0
 	var triangle_count := 0
 	for footprint in plan.footprints:
-		var result := build_building(footprint, plan.master_seed, catalog, plan.footprints,
+		var result := build_building(footprint, plan.seed_for(footprint), catalog, plan.footprints,
 			plan.facade_exclusions_for(footprint.id), plan, plan.connectors_for_building(footprint.id))
 		if not result["errors"].is_empty():
 			root.free()
@@ -46,13 +64,14 @@ func build_building(footprint: PCGBuildingFootprint, master_seed: String,
 			catalog: PCGBuildingComponentCatalog, obstacles: Array = [],
 			facade_exclusions: Array = [], terrain: PCGBuildingPlan = null,
 			connectors: Array = []) -> Dictionary:
+	footprint.resolve_attic_ports(connectors)
 	if footprint.is_fused():
-		return _build_fused(footprint, master_seed, catalog, obstacles, terrain)
+		return _build_fused(footprint, master_seed, catalog, obstacles, terrain, connectors)
 	return _build_single(footprint, master_seed, catalog, obstacles, facade_exclusions, terrain, connectors)
 
 func _build_fused(footprint: PCGBuildingFootprint, master_seed: String,
 			catalog: PCGBuildingComponentCatalog, obstacles: Array,
-			terrain: PCGBuildingPlan) -> Dictionary:
+			terrain: PCGBuildingPlan, connectors: Array = []) -> Dictionary:
 	var errors := footprint.validation_errors()
 	for section in footprint.fused_sections:
 		errors.append_array(catalog.binding_errors(section))
@@ -79,7 +98,18 @@ func _build_fused(footprint: PCGBuildingFootprint, master_seed: String,
 	var open_windows := 0
 	var all_panels_fused := true
 	for section in footprint.fused_sections:
-		var result := _build_single(section, master_seed, catalog, source_obstacles, [], terrain, [], false)
+		section.ground_elevation = _base_elevation(section.normalized_polygon(),terrain)
+	var grouped := Roof.combined(footprint)
+	for section in footprint.fused_sections:
+		var ports := InteriorGenerator.new().shared_passages(section,footprint.fused_sections)
+		var local_ports := []
+		var exclusions := []
+		for connector in connectors:
+			var local = connector.on_wing(footprint,section)
+			if local:
+				local_ports.append(local)
+				exclusions.append(local.exclusion(section))
+		var result := _build_single(section, master_seed, catalog, source_obstacles, exclusions, terrain, local_ports, false,ports,grouped)
 		if not result["errors"].is_empty():
 			root.free()
 			return {"root": null, "errors": result["errors"]}
@@ -91,6 +121,9 @@ func _build_fused(footprint: PCGBuildingFootprint, master_seed: String,
 		rejected += int(section_root.get_meta("rejected_decorations"))
 		open_windows += int(section_root.get_meta("open_window_count", 0))
 		all_panels_fused = all_panels_fused and bool(section_root.get_meta("wall_panel_fused"))
+	if grouped:
+		var first = footprint.fused_sections[0]
+		triangle_count += Roof.build(root,footprint.normalized_polygon(),first.roof,first.ground_elevation+first.height())
 	var interior := InteriorGenerator.new().build(footprint.fused_sections)
 	root.add_child(interior["root"])
 	triangle_count += int(interior["triangle_count"])
@@ -107,18 +140,22 @@ func _build_fused(footprint: PCGBuildingFootprint, master_seed: String,
 		"exclusions": [],
 		"connectors": [],
 	}))
+	if terrain!=null and terrain.get_footprint(footprint.id)==footprint:
+		root.set_meta("semantic_digest", PCGCanonicalSerializer.hash_document(terrain.facade_signature_for(footprint.id)))
 	return {"root": root, "errors": PackedStringArray()}
 
 func _build_single(footprint: PCGBuildingFootprint, master_seed: String,
 			catalog: PCGBuildingComponentCatalog, obstacles: Array = [],
 			facade_exclusions: Array = [], terrain: PCGBuildingPlan = null,
-			connectors: Array = [], include_interior: bool = true) -> Dictionary:
+			connectors: Array = [], include_interior: bool = true, shared_ports: Array = [], grouped := false) -> Dictionary:
 	var errors := footprint.validation_errors()
 	errors.append_array(catalog.binding_errors(footprint))
 	if not errors.is_empty():
 		return {"root": null, "errors": errors}
 	var polygon := footprint.normalized_polygon()
 	var height := footprint.height()
+	var pitched := Roof.pitched(footprint.roof)
+	_queries = []
 	var base_elevation := _base_elevation(polygon, terrain)
 	footprint.ground_elevation = base_elevation
 	var root := Node3D.new()
@@ -136,6 +173,14 @@ func _build_single(footprint: PCGBuildingFootprint, master_seed: String,
 		footprint.wall_material_id, footprint.wall_color, 0.88, 0.0, &"preserve", 1.0
 	)
 	var passage_openings := _facade_openings(footprint, polygon, height, connectors, terrain)
+	passage_openings.append_array(shared_ports)
+	for port in shared_ports:
+		if port.get("overlap",false):
+			continue
+		var e: int = port.edge_index
+		var span := polygon[e].distance_to(polygon[(e+1)%polygon.size()])
+		for level in footprint.floors:
+			facade_exclusions.append({"edge_index":e,"floor":level,"t0":port.s0/span,"t1":port.s1/span})
 	var body: MeshInstance3D = null
 	if footprint.wall_panels_fused:
 		body = MeshInstance3D.new()
@@ -166,6 +211,8 @@ func _build_single(footprint: PCGBuildingFootprint, master_seed: String,
 	var diagnostics := {"rejected": 0}
 	var count := 0
 	for point in polygon:
+		if not PCGBuildingFootprint.Contour.is_corner(footprint,point):
+			continue
 		count += _add_component(components, corner,
 			Transform3D(Basis.IDENTITY, Vector3(point.x, height * 0.5, point.y)),
 			Vector3(1.0, height / corner.size.y, 1.0), footprint.id)
@@ -174,9 +221,10 @@ func _build_single(footprint: PCGBuildingFootprint, master_seed: String,
 		var b := polygon[(edge_index + 1) % polygon.size()]
 		var edge := b - a
 		var length := edge.length()
-		count += _add_component(components, parapet,
-			_facade_transform(a, b, 0.5, height + parapet.size.y * 0.42),
-			Vector3(length / parapet.size.x, 1.0, 1.0), footprint.id)
+		if not pitched:
+			count += _add_component(components, parapet,
+				_facade_transform(a, b, 0.5, height + parapet.size.y * 0.42),
+				Vector3(length / parapet.size.x, 1.0, 1.0), footprint.id)
 		var spacing := maxf(window.size.x * 1.75, 1.25)
 		var blocked := _blocked_intervals(facade_exclusions, edge_index, length)
 		for floor_index in footprint.floors:
@@ -254,49 +302,84 @@ func _build_single(footprint: PCGBuildingFootprint, master_seed: String,
 					count += _add_decoration(components, drying, _facade_transform(a, b, t, drying_y),
 						Vector3.ONE, footprint.id, base_elevation, polygon, edge_index, t, obstacles, occupied, slot_id, diagnostics)
 	# 连廊门套由廊桥组件在桥端生成（见 skybridge_generator._append_portal），建筑侧只裁切门洞。
-	var roof_point := _roof_anchor(polygon)
-	var roof_transform := Transform3D(Basis.IDENTITY, Vector3(roof_point.x, height + roof.size.y * 0.5, roof_point.y))
-	count += _add_component(components, roof, roof_transform, Vector3.ONE, footprint.id)
-	occupied.append({"bounds": _component_bounds(roof, roof_transform, Vector3.ONE, base_elevation), "host_id": &"roof_hatch"})
-	var drying_transform := _roof_drying_transform(polygon, roof_drying, parapet, roof_point, height, occupied, base_elevation)
-	if not drying_transform.is_empty():
-		count += _add_component(components, roof_drying, drying_transform["transform"], Vector3.ONE, footprint.id)
-	else:
-		diagnostics["rejected"] += 1
+	if not pitched:
+		var roof_point := _roof_anchor(polygon)
+		var roof_transform := Transform3D(Basis.IDENTITY, Vector3(roof_point.x, height + roof.size.y * 0.5, roof_point.y))
+		count += _add_component(components, roof, roof_transform, Vector3.ONE, footprint.id)
+		occupied.append({"bounds": _component_bounds(roof, roof_transform, Vector3.ONE, base_elevation), "host_id": &"roof_hatch"})
+		var drying_transform := _roof_drying_transform(polygon, roof_drying, parapet, roof_point, height, occupied, base_elevation)
+		if not drying_transform.is_empty():
+			count += _add_component(components, roof_drying, drying_transform["transform"], Vector3.ONE, footprint.id)
+		else:
+			diagnostics["rejected"] += 1
+	# Keep original slot identities across fusion/separation. Suppress only
+	# decorations crossing a newly opened interior passage, without rerolling.
+	for port in shared_ports:
+		if not port.get("overlap",false):
+			continue
+		var edge: int = port.edge_index
+		var inverse := _facade_transform(polygon[edge],polygon[(edge+1)%polygon.size()],0,0).affine_inverse()
+		var clearance := AABB(Vector3(-port.s1,port.y0,-.25),Vector3(port.s1-port.s0,port.y1-port.y0,.75))
+		for component in components.get_children():
+			if component.visible and clearance.intersects((inverse*component.transform)*component.mesh.get_aabb()):
+				component.hide()
+				component.set_meta("occluded_by_passage",true)
+				count -= 1
+				if component.has_meta("window_open"):
+					diagnostics.open_windows -= 1
+		for i in range(placed_openings.size()-1,-1,-1):
+			var hole := placed_openings[i]
+			if hole.edge_index==edge and hole.s1>port.s0 and hole.s0<port.s1 and hole.y1>port.y0 and hole.y0<port.y1:
+				placed_openings.remove_at(i)
+	var body_openings := passage_openings.duplicate()
+	for opening in placed_openings:
+		if bool(opening.get("open", false)):
+			body_openings.append(opening)
+	var shell := MeshFactory.thick_shell(polygon, height, InteriorGenerator.WALL_THICKNESS, body_openings)
+	if not shell["errors"].is_empty():
+		root.free()
+		return {"root": null, "errors": shell["errors"]}
+	var wall_body := StaticBody3D.new()
+	wall_body.name = "WallCollision"
+	var shape := CollisionShape3D.new()
+	shape.shape = shell.combined.create_trimesh_shape()
+	wall_body.add_child(shape)
+	root.add_child(wall_body)
 	if body != null:
-		var body_openings := passage_openings.duplicate()
-		for opening in placed_openings:
-			if bool(opening.get("open", false)):
-				body_openings.append(opening)
-		var shell := MeshFactory.thick_shell(polygon, height, InteriorGenerator.WALL_THICKNESS, body_openings)
-		if not shell["errors"].is_empty():
-			root.free()
-			return {"root": null, "errors": shell["errors"]}
 		body.mesh = shell["combined"]
 		body.visible = false
 		body.set_meta("wall_shell", true)
 		body.set_meta("wall_thickness", InteriorGenerator.WALL_THICKNESS)
-		var inner_material: Material = preload("res://addons/pcg_shared/pcg_material_access.gd").library().solid(
-			StringName("%s/interior" % footprint.wall_material_id), footprint.wall_color.darkened(0.16), 0.92)
-		for part in [
-			{"name": "OuterWalls", "role": &"exterior", "mesh": shell["outer"], "material": wall_material},
-			{"name": "InnerWalls", "role": &"interior", "mesh": shell["inner"], "material": inner_material},
-			{"name": "WallRevealsAndCaps", "role": &"reveal", "mesh": shell["details"], "material": wall_material},
-		]:
-			var visual := MeshInstance3D.new()
-			visual.name = part["name"]
-			visual.mesh = part["mesh"]
-			visual.material_override = part["material"]
-			visual.set_meta("wall_role", part["role"])
-			visual.set_meta("wall_thickness", InteriorGenerator.WALL_THICKNESS)
-			root.add_child(visual)
-		var shell_caps := MeshInstance3D.new()
-		shell_caps.name = "BuildingCaps"
-		shell_caps.mesh = MeshFactory.caps(polygon, height, passage_openings)
-		shell_caps.material_override = wall_material
-		shell_caps.set_meta("wall_role", &"building_caps")
-		root.add_child(shell_caps)
-		root.set_meta("shell_cap_triangles", MeshBuildUtil.triangle_count(shell_caps.mesh))
+	var inner_material: Material = preload("res://addons/pcg_shared/pcg_material_access.gd").library().solid(
+		StringName("%s/interior" % footprint.wall_material_id), footprint.wall_color.darkened(0.16), 0.92)
+	for part in [
+		{"name": "OuterWalls", "role": &"exterior", "mesh": shell["outer"], "material": wall_material},
+		{"name": "InnerWalls", "role": &"interior", "mesh": shell["inner"], "material": inner_material},
+		{"name": "WallRevealsAndCaps", "role": &"reveal", "mesh": shell["details"], "material": wall_material},
+	]:
+		if part.role == &"exterior" and body == null:
+			continue
+		var visual := MeshInstance3D.new()
+		visual.name = part["name"]
+		visual.mesh = part["mesh"]
+		visual.material_override = part["material"]
+		visual.set_meta("wall_role", part["role"])
+		visual.set_meta("wall_thickness", InteriorGenerator.WALL_THICKNESS)
+		root.add_child(visual)
+	var shell_caps := MeshInstance3D.new()
+	shell_caps.name = "BuildingCaps" if body != null else "WallCaps"
+	shell_caps.mesh = MeshFactory.caps(polygon, height, passage_openings, Roof.space(footprint.roof)=="closed")
+	var cap_material := wall_material.duplicate() as StandardMaterial3D
+	cap_material.cull_mode = BaseMaterial3D.CULL_DISABLED
+	shell_caps.material_override = cap_material
+	shell_caps.set_meta("wall_role", &"building_caps")
+	root.add_child(shell_caps)
+	var cap_shape := CollisionShape3D.new()
+	var horizontal := shell_caps.mesh.create_trimesh_shape()
+	horizontal.backface_collision = true
+	cap_shape.shape = horizontal
+	wall_body.add_child(cap_shape)
+	root.set_meta("shell_cap_triangles", MeshBuildUtil.triangle_count(shell_caps.mesh))
 	root.set_meta("open_window_count", int(diagnostics.get("open_windows", 0)))
 	# 派生墙板布局：门窗开口来自上面实际放置成功的组件，passage 来自 connector 门洞；
 	# 两种显示模式共用同一份布局数据，只影响墙面显示，不改变组件与廊桥。
@@ -311,25 +394,34 @@ func _build_single(footprint: PCGBuildingFootprint, master_seed: String,
 	if not layout["errors"].is_empty():
 		root.free()
 		return {"root": null, "errors": layout["errors"]}
+	if not footprint.handles.is_empty():
+		layout.panels = layout.panels.filter(func(panel):
+			return panel.panel_kind!=&"corner" or PCGBuildingFootprint.Contour.is_corner(footprint,panel.center))
+	root.set_meta("derived_panels", layout["panels"])
 	root.set_meta("wall_panel_count", layout["panels"].size())
 	root.set_meta("wall_panel_fused", footprint.wall_panels_fused)
 	root.set_meta("wall_panel_summary", PCGWallPanelLayout.kind_summary(layout["panels"]))
 	var wall_panels_node: Node3D = null
-	var wall_caps: MeshInstance3D = null
-	if not footprint.wall_panels_fused:
-		wall_panels_node = _build_wall_panels(footprint, polygon, layout["panels"], wall_material)
-		root.add_child(wall_panels_node)
-		wall_caps = MeshInstance3D.new()
-		wall_caps.name = "WallCaps"
-		wall_caps.mesh = MeshFactory.caps(polygon, height, passage_openings)
-		wall_caps.material_override = wall_material
-		root.add_child(wall_caps)
+	root.set_meta("facade_queries",_queries)
 	root.set_meta("component_count", count)
-	var wall_triangles := MeshBuildUtil.triangle_count(body.mesh) + int(root.get_meta("shell_cap_triangles", 0)) if body != null \
-		else _mesh_instance_triangles(wall_panels_node) + MeshBuildUtil.triangle_count(wall_caps.mesh)
+	var wall_triangles := int(root.get_meta("shell_cap_triangles"))
+	if body == null:
+		wall_panels_node = _build_wall_panels(footprint, polygon, layout["panels"], wall_material, body_openings)
+		root.add_child(wall_panels_node)
+		wall_triangles += _mesh_instance_triangles(wall_panels_node)
+		wall_triangles += MeshBuildUtil.triangle_count(shell.inner) + MeshBuildUtil.triangle_count(shell.details)
+	else:
+		wall_triangles += MeshBuildUtil.triangle_count(body.mesh)
+	if pitched and not grouped:
+		var added := Roof.build(root,polygon,footprint.roof,height)
+		if added==0:
+			root.free()
+			return {"root":null,"errors":PackedStringArray(["屋面裁切失败"])}
+		wall_triangles += added
 	var interior_triangles := 0
 	if include_interior:
 		var interior := InteriorGenerator.new().build([footprint])
+		interior.root.position.y = -base_elevation
 		root.add_child(interior["root"])
 		interior_triangles = int(interior["triangle_count"])
 		root.set_meta("floor_connection_count", 0)
@@ -346,7 +438,7 @@ func _build_single(footprint: PCGBuildingFootprint, master_seed: String,
 		"connectors": connector_data,
 	}))
 	root.set_meta("rejected_decorations", diagnostics["rejected"])
-	return {"root": root, "errors": PackedStringArray()}
+	return {"root": root, "errors": PackedStringArray(), "panels": layout["panels"]}
 
 # 结合点在立面上占用的边内区间；exclusions 元素为 connector.exclusion() 的结果。
 const DOORWAY_DEPTH := 0.45
@@ -478,9 +570,9 @@ func _choose_entrance(polygon: PackedVector2Array, door: PCGBuildingComponentDef
 			var bounds := _component_bounds(door, transform, Vector3.ONE, base_elevation)
 			if not _corner_clearance(polygon, edge_index, t, door):
 				continue
-			if _hits_obstacles(bounds, building_id, obstacles):
+			if _test_obstacle(bounds, building_id, obstacles):
 				continue
-			if length > best_length:
+			if length > best_length + 0.0001:
 				best_length = length
 				best = {"edge": edge_index, "bay": slot["bay"], "bounds": bounds}
 	return best
@@ -509,7 +601,7 @@ func _add_facade_component(parent: Node3D, definition: PCGBuildingComponentDefin
 		if padded.intersects(record["bounds"]):
 			diagnostics["rejected"] += 1
 			return 0
-	if _hits_obstacles(bounds, building_id, obstacles):
+	if _test_obstacle(bounds, building_id, obstacles):
 		diagnostics["rejected"] += 1
 		return 0
 	var placed := _add_component(parent, definition, transform, component_scale, building_id)
@@ -613,18 +705,32 @@ func _roof_drying_transform(polygon: PackedVector2Array, definition: PCGBuilding
 	for rotation in [0.0, PI * 0.5]:
 		var basis := Basis(Vector3.UP, rotation)
 		var local_bounds := _component_bounds(definition, Transform3D(basis, Vector3.ZERO), Vector3.ONE, base_elevation)
+		# All candidates in this orientation have the same vertical range.
+		# Keep every potential contact (including tall facade decorations).
+		var y := height + definition.size.y * .5 + .06
+		var band := _component_bounds(definition,Transform3D(basis,Vector3(0,y,0)),Vector3.ONE,base_elevation).grow(.04)
+		var blockers: Array[AABB] = []
+		for record in occupied:
+			var box: AABB = record.bounds
+			if box.position.y <= band.end.y and box.end.y >= band.position.y:
+				blockers.append(box)
 		for usable in usable_parts:
-			var bounds := Rect2(usable[0], Vector2.ZERO)
-			for point in usable:
-				bounds = bounds.expand(point)
-			var candidates: Array[Vector2] = [_roof_anchor(usable), roof_point]
-			var steps := Vector2(0.45, 0.45)
-			var count_x := int(ceil(bounds.size.x / steps.x))
-			var count_y := int(ceil(bounds.size.y / steps.y))
-			for ix in count_x + 1:
-				for iy in count_y + 1:
-					candidates.append(bounds.position + Vector2(minf(ix * steps.x, bounds.size.x), minf(iy * steps.y, bounds.size.y)))
-			for point in candidates:
+			var bounds := FootprintGeometryOps.polygon_bounds(usable)
+			var anchors := [_roof_anchor(usable),roof_point]
+			const GRID := Vector2(.45,.45)
+			var nx := ceili(bounds.size.x / GRID.x)+1
+			var ny := ceili(bounds.size.y / GRID.y)+1
+			# Stream the original x-major grid, preserving equal-score tie order.
+			for i in range(-2,nx*ny):
+				var point:Vector2
+				if i<0:
+					point = anchors[i+2]
+				else:
+					@warning_ignore("integer_division")
+					var ix := i / ny
+					point = bounds.position + Vector2(minf(ix*GRID.x,bounds.size.x),minf((i%ny)*GRID.y,bounds.size.y))
+				var score := point.distance_squared_to(roof_point)
+				if score<=best_score: continue
 				var rect := PackedVector2Array([
 					point + Vector2(local_bounds.position.x, local_bounds.position.z),
 					point + Vector2(local_bounds.end.x, local_bounds.position.z),
@@ -633,17 +739,14 @@ func _roof_drying_transform(polygon: PackedVector2Array, definition: PCGBuilding
 				])
 				if not _rect_inside_polygon(rect, usable):
 					continue
-				var transform := Transform3D(basis, Vector3(point.x, height + definition.size.y * 0.5 + 0.06, point.y))
-				var component_bounds := _component_bounds(definition, transform, Vector3.ONE, base_elevation)
+				var transform := Transform3D(basis, Vector3(point.x,y,point.y))
+				var placement := _component_bounds(definition,transform,Vector3.ONE,base_elevation).grow(.04)
 				var conflict := false
-				for record in occupied:
-					if component_bounds.grow(0.04).intersects(record["bounds"]):
+				for box in blockers:
+					if placement.intersects(box):
 						conflict = true
 						break
-				if conflict:
-					continue
-				var score := point.distance_squared_to(roof_point)
-				if score > best_score:
+				if not conflict:
 					best_score = score
 					best = transform
 	if best_score == -INF:
@@ -691,7 +794,7 @@ func _mesh_instance_triangles(node: Node) -> int:
 # 厘米级细缝只用于辨认预览边界；角部生成贴柱盒体，顶底盖板由调用方单独生成。
 # 每块带 slot_id/panel_kind 等 metadata。
 func _build_wall_panels(footprint: PCGBuildingFootprint, polygon: PackedVector2Array,
-			panels: Array, material: Material) -> Node3D:
+			panels: Array, material: Material, apertures: Array) -> Node3D:
 	var node := Node3D.new()
 	node.name = "WallPanels"
 	var corner_mesh := MeshBuildUtil.boxes([{
@@ -725,19 +828,21 @@ func _build_wall_panels(footprint: PCGBuildingFootprint, polygon: PackedVector2A
 				+ Vector3.UP * gap
 			visual.name = "Panel_e%d_f%d_p%d" % [edge_index, panel["floor"], panel["panel_index"]]
 			var local_openings: Array = []
-			if panel.has("opening"):
-				var opening: Dictionary = panel["opening"]
-				local_openings.append({
-					"s0": float(opening["s0"]) - float(panel["s0"]) - gap,
-					"s1": float(opening["s1"]) - float(panel["s0"]) - gap,
-					"y0": float(opening["y0"]) - float(panel["y0"]) - gap,
-					"y1": float(opening["y1"]) - float(panel["y0"]) - gap,
-					"depth": float(opening.get("depth", DOORWAY_DEPTH)),
-					"close_left": bool(opening.get("close_left", true)),
-					"close_right": bool(opening.get("close_right", true)),
-				})
-			visual.mesh = MeshFactory.wall_panel(
-				panel_width - gap * 2.0, panel_height - gap * 2.0, local_openings)
+			# A through opening can span several panel slots. Only the shared
+			# shell owns the jambs, so a panel must never emit a back plate.
+			var bounds := Rect2(panel.s0+gap,panel.y0+gap,panel_width-gap*2,panel_height-gap*2)
+			for opening in apertures:
+				if opening.edge_index != edge_index:
+					continue
+				var cut := bounds.intersection(Rect2(opening.s0,opening.y0,opening.s1-opening.s0,opening.y1-opening.y0))
+				if cut.has_area():
+					var offset := cut.position-bounds.position
+					local_openings.append({"s0":offset.x,"s1":offset.x+cut.size.x,"y0":offset.y,"y1":offset.y+cut.size.y})
+			visual.mesh = MeshFactory.wall_panel(bounds.size.x,bounds.size.y,local_openings,
+				bounds.position,Vector2(edge.length(),footprint.height()),true)
+			if visual.mesh == null:
+				visual.free()
+				continue
 			visual.transform = Transform3D(Basis(Vector3.UP.cross(outward), Vector3.UP, outward), origin)
 			visual.set_meta("edge_index", edge_index)
 		node.add_child(visual)

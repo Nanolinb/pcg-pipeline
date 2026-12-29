@@ -1,6 +1,23 @@
 # PCG Pipeline · 关卡设计骨架与标准资产适配
 
+**地图导入与屋顶试用**　双击 `街区工坊.command`，从左侧「导入地图」选择「试用六类屋顶示例」，核对替换或追加后应用。选中建筑点「屋顶结构」即可编辑。详见[操作说明及验收范围](docs/map_roof_acceptance.md)。
+
+
 基于 Godot 的关卡设计骨架编辑与 PCG 工具集。让人和 AI 从关卡设计文档、平面草图或人工绘制出发，生成可编辑、可验证的建筑与空间白盒，再依据玩法约束、兼容规格和风格包检索标准资产，完成自动绑定、人工精修和局部重建。
+
+## 建筑平面工作台 · 开发分支
+
+macOS 双击 **街区工坊.command** 或运行 `./tools/launch_workbench.sh building`。使用 Godot 4.6.2。左上顶视图直接编辑，Shift 多选相接建筑后融合。上方可打开表面组件、独立 PipeWeaver 和资产需求。图纸与道路草案位于「实验」。
+
+在「主体平面」双击建筑外轮廓加点，选中节点点「贝塞尔手柄」即可拖动两侧青色圆点。参见[操作指南与截图](docs/component_docs/footprint_curve.md)。
+
+选中建筑后，在左上角点「室内」→「＋ 添加三层办公楼示例」，可直接查看 2F 的下层梯洞、上行梯、通道和贴边隔墙。切换到「隔墙」，在墙上或已有洞口点击，可设实墙、空门洞或带门扇。切换楼层或拖线时，主视图同步剖切。示例可撤销。
+
+「室内」→「布局模板」可试铺宿舍、办公室、车间和标准单间，编辑原型、提取楼层或导入线稿。参见[模板操作说明](docs/component_docs/interior_templates.md)和[10 m 示例线稿](reports/plan-workbench/interior-10m.png)。
+
+[室内实测与截图](docs/interior_acceptance.md) · [操作指南](docs/component_docs/district_workbench.md) · [递进计划](docs/district_plan.md) · [实机验收](docs/district_acceptance.md) · [资产适配](docs/component_docs/plan_assets.md)
+
+![左侧顶视图与三维联动](reports/plan-workbench/pcg-workbench.jpg)
 
 ## 项目目标
 

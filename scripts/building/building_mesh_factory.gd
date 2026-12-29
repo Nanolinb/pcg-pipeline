@@ -2,6 +2,7 @@
 class_name PCGBuildingMeshFactory
 extends RefCounted
 
+const WallUV = preload("res://scripts/building/wall_channels.gd")
 const MeshBuildUtil = preload("res://addons/pcg_shared/mesh_build_util.gd")
 
 class GeometryBuffers extends RefCounted:
@@ -136,14 +137,12 @@ static func extrude(polygon: PackedVector2Array, height: float, openings: Array 
 	return MeshBuildUtil.mesh(vertices, normals, uvs, indices, colors)
 
 static func thick_shell(polygon: PackedVector2Array, height: float, thickness: float, openings: Array = []) -> Dictionary:
-	var inner_parts := Geometry2D.offset_polygon(polygon, -thickness, Geometry2D.JOIN_MITER)
-	if thickness <= 0.0 or inner_parts.size() != 1:
-		return {"errors": PackedStringArray(["当前轮廓无法生成连续内墙；请增加建筑局部宽度。"])}
-	var inner: PackedVector2Array = inner_parts[0]
-	if inner.size() != polygon.size() or absf(PCGBuildingFootprint.signed_area(inner)) < 0.05:
-		return {"errors": PackedStringArray(["当前轮廓的内墙转角或净空过于复杂，无法保持连续厚墙。"])}
-	if PCGBuildingFootprint.signed_area(inner) < 0.0:
-		inner.reverse()
+	var rooms := FootprintGeometryOps.wall_rooms(polygon,thickness)
+	if rooms.is_empty():
+		return {"errors": PackedStringArray(["当前轮廓无法生成连续内墙，请检查狭窄凹角与局部宽度。"])}
+	var inner := rooms[0]
+	var outer_uv2 := PackedVector2Array()
+	var inner_uv2 := PackedVector2Array()
 	var outer := GeometryBuffers.new()
 	var interior := GeometryBuffers.new()
 	var details := GeometryBuffers.new()
@@ -157,8 +156,8 @@ static func thick_shell(polygon: PackedVector2Array, height: float, thickness: f
 		var next := (index + 1) % polygon.size()
 		var a := polygon[index]
 		var b := polygon[next]
-		var inner_a := _nearest_vertex(inner, a)
-		var inner_b := _nearest_vertex(inner, b)
+		var inner_a := inner[index]
+		var inner_b := inner[next]
 		var edge := b - a
 		var length := edge.length()
 		if length <= 0.0001:
@@ -178,6 +177,8 @@ static func thick_shell(polygon: PackedVector2Array, height: float, thickness: f
 		_add_opening_wall(interior.vertices, interior.normals, interior.uvs, interior.indices,
 			Vector3(inner_a.x, 0.0, inner_a.y), dir, inner_a.distance_to(inner_b), -outward,
 			height, inner_openings, global_y_cuts, {}, true)
+		WallUV.chart(outer.uvs,outer_uv2,Vector2(length,height))
+		WallUV.chart(interior.uvs,inner_uv2,Vector2(inner_a.distance_to(inner_b),height))
 		var cuts: Array[float] = [0.0, length]
 		for opening in edge_openings:
 			cuts.append(clampf(float(opening["s0"]), 0.0, length))
@@ -210,9 +211,9 @@ static func thick_shell(polygon: PackedVector2Array, height: float, thickness: f
 					MeshBuildUtil.add_face(details.vertices, details.normals, details.uvs, details.indices,
 						PackedVector3Array([outer_point_a, outer_point_b, inner_point_b, inner_point_a]), Vector3.UP,
 						PackedVector2Array([a, b, inner_b, inner_a]))
-	var outer_mesh := outer.mesh()
-	var inner_mesh := interior.mesh()
-	var detail_mesh := details.mesh()
+	var outer_mesh := WallUV.finish(outer.mesh(),outer_uv2,Color(1,1,1,1))
+	var inner_mesh := WallUV.finish(interior.mesh(),inner_uv2,Color(1,0,1,1))
+	var detail_mesh := WallUV.finish(details.mesh(),WallUV.trim_charts(details.uvs),Color(1,1,0,1))
 	var tool := SurfaceTool.new()
 	tool.begin(Mesh.PRIMITIVE_TRIANGLES)
 	for part in [outer_mesh, inner_mesh, detail_mesh]:
@@ -223,7 +224,7 @@ static func thick_shell(polygon: PackedVector2Array, height: float, thickness: f
 	}
 
 # 整栋屋顶/地面盖板（不含墙面）：分片显示模式用它保持整体外观封闭。
-static func caps(polygon: PackedVector2Array, height: float, openings: Array = []) -> ArrayMesh:
+static func caps(polygon: PackedVector2Array, height: float, openings: Array = [], top := true) -> ArrayMesh:
 	var vertices := PackedVector3Array()
 	var normals := PackedVector3Array()
 	var uvs := PackedVector2Array()
@@ -235,12 +236,13 @@ static func caps(polygon: PackedVector2Array, height: float, openings: Array = [
 	else:
 		cap_polygon = _augmented_cap_polygon(polygon, _openings_by_edge(polygon.size(), openings))
 		triangles = Geometry2D.triangulate_polygon(cap_polygon)
-	_add_caps(vertices, normals, uvs, indices, cap_polygon, triangles, height)
+	_add_caps(vertices, normals, uvs, indices, cap_polygon, triangles, height, top)
 	return MeshBuildUtil.mesh(vertices, normals, uvs, indices)
 
 # 单块墙板网格：局部 [0,width]×[0,height] 墙面，法线朝局部 +Z（放置基底的第三轴），
 # 开口仅 passage 使用，保留与整栋挤出一致的五面内凹洞道原语。
-static func wall_panel(width: float, height: float, openings: Array = []) -> ArrayMesh:
+static func wall_panel(width: float, height: float, openings: Array = [],
+			origin_uv := Vector2.ZERO, facade_size := Vector2.ZERO, shell_backed := false) -> ArrayMesh:
 	var vertices := PackedVector3Array()
 	var normals := PackedVector3Array()
 	var uvs := PackedVector2Array()
@@ -250,8 +252,17 @@ static func wall_panel(width: float, height: float, openings: Array = []) -> Arr
 		y_cuts.append(clampf(float(opening.get("y0", 0.0)), 0.0, height))
 		y_cuts.append(clampf(float(opening.get("y1", 0.0)), 0.0, height))
 	_add_opening_wall(vertices, normals, uvs, indices,
-		Vector3.ZERO, Vector3.LEFT, width, Vector3.BACK, height, openings, _unique_sorted(y_cuts))
-	return MeshBuildUtil.mesh(vertices, normals, uvs, indices)
+		Vector3.ZERO, Vector3.LEFT, width, Vector3.BACK, height, openings, _unique_sorted(y_cuts), {}, shell_backed)
+	if vertices.is_empty():
+		return null
+	var chart := WallUV.trim_charts(uvs)
+	if facade_size==Vector2.ZERO:
+		facade_size = Vector2(width,height)
+	for i in uvs.size():
+		if normals[i].is_equal_approx(Vector3.BACK):
+			uvs[i] += origin_uv
+			chart[i] = (uvs[i]/facade_size).clamp(Vector2.ZERO,Vector2.ONE)
+	return WallUV.finish(MeshBuildUtil.mesh(vertices,normals,uvs,indices),chart,Color.WHITE)
 
 static func _openings_by_edge(edge_count: int, openings: Array) -> Dictionary:
 	var by_edge: Dictionary = {}
@@ -285,14 +296,15 @@ static func _augmented_cap_polygon(polygon: PackedVector2Array, by_edge: Diction
 
 static func _add_caps(vertices: PackedVector3Array, normals: PackedVector3Array,
 			uvs: PackedVector2Array, indices: PackedInt32Array,
-			cap_polygon: PackedVector2Array, triangles: PackedInt32Array, height: float) -> void:
+			cap_polygon: PackedVector2Array, triangles: PackedInt32Array, height: float, top := true) -> void:
 	for index in range(0, triangles.size(), 3):
 		var a := cap_polygon[triangles[index]]
 		var b := cap_polygon[triangles[index + 1]]
 		var c := cap_polygon[triangles[index + 2]]
-		MeshBuildUtil.add_face(vertices, normals, uvs, indices, PackedVector3Array([
-			Vector3(a.x, height, a.y), Vector3(b.x, height, b.y), Vector3(c.x, height, c.y),
-		]), Vector3.UP, PackedVector2Array([a, b, c]))
+		if top:
+			MeshBuildUtil.add_face(vertices, normals, uvs, indices, PackedVector3Array([
+				Vector3(a.x, height, a.y), Vector3(b.x, height, b.y), Vector3(c.x, height, c.y),
+			]), Vector3.UP, PackedVector2Array([a, b, c]))
 		MeshBuildUtil.add_face(vertices, normals, uvs, indices, PackedVector3Array([
 			Vector3(c.x, 0.0, c.y), Vector3(b.x, 0.0, b.y), Vector3(a.x, 0.0, a.y),
 		]), Vector3.DOWN, PackedVector2Array([c, b, a]))
@@ -355,22 +367,19 @@ static func _emit_wall_quad(vertices: PackedVector3Array, normals: PackedVector3
 		_wall_point(base, dir, s1, y1), _wall_point(base, dir, s0, y1),
 	]), outward, PackedVector2Array([
 		Vector2(s0, y0), Vector2(s1, y0), Vector2(s1, y1), Vector2(s0, y1)]))
+	# Godot front faces are clockwise. The inner skin shares facade U with
+	# the outside, so reverse its indices, keeping UV seams and tangents intact.
+	if dir.cross(Vector3.UP).dot(outward) > 0.0:
+		for i in [indices.size()-6, indices.size()-3]:
+			var previous := indices[i+1]
+			indices[i+1] = indices[i+2]
+			indices[i+2] = previous
 
 static func _wall_point(base: Vector3, dir: Vector3, s: float, y: float) -> Vector3:
 	return base + dir * s + Vector3.UP * y
 
 static func _position_key(point: Vector3) -> String:
 	return "%.5f|%.5f|%.5f" % [point.x, point.y, point.z]
-
-static func _nearest_vertex(polygon: PackedVector2Array, point: Vector2) -> Vector2:
-	var nearest := polygon[0]
-	var distance := nearest.distance_squared_to(point)
-	for index in range(1, polygon.size()):
-		var candidate := polygon[index].distance_squared_to(point)
-		if candidate < distance:
-			distance = candidate
-			nearest = polygon[index]
-	return nearest
 
 # 生成内凹洞道的五个内表面（地面、顶、左右侧、背板），与墙面条带共享棱边，保持封闭。
 static func _add_tunnel(vertices: PackedVector3Array, normals: PackedVector3Array,

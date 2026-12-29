@@ -26,10 +26,20 @@
 - `skybridge_basic.md` — 标准廊桥
 
 ### 核心系统
+- [plan_assets.md](plan_assets.md) — 原生方案、资产需求与固定版本回填
+- [district_workbench.md](district_workbench.md) — 街区工坊、道路与图纸、室内路线、资产需求及 AI 提案
+- [footprint_curve.md](footprint_curve.md) — 外轮廓加点、逐点贝塞尔手柄与曲墙生成
 - `building_workbench.md` — 建筑平面工作台
 - `building_generator.md` — 建筑生成器
+- [interior_templates.md](interior_templates.md) — 室内原型、线稿导入、楼层复用、外围复制与裁切
 - `building_interior_generator.md` — 复合建筑内部结构生成器
 - `skybridge_system.md` — 廊桥连接系统
 - `pipeweaver.md` — PipeWeaver 管道工具
 - `surface_components.md` — Surface Component 编辑器插件
 - `shared_core.md` — 共享内核 pcg_shared
+
+### 地图导入与建筑生成
+- [map_import.md](map_import.md) — 在线与离线地图、校准、内院分翼、用地限制和增量更新
+- [roof.md](roof.md) — 参数化屋顶、混合分区、阁楼净空和廊桥入口
+- [八阶段验收与实机用法](../map_roof_acceptance.md)
+- [双院工坊与小楼估算示例](../../assets/map_samples/courtyards.geojson) · [操作截图](../screenshots/map-courtyards.png)

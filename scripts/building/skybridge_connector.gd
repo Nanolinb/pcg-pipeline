@@ -33,6 +33,11 @@ func validation_errors(footprint: PCGBuildingFootprint = null) -> PackedStringAr
 
 # 返回结合点的世界坐标系数据：deck 为桥面（楼层地面）高度，outward 为立面外法线。
 func anchor(footprint: PCGBuildingFootprint) -> Dictionary:
+	if footprint.is_fused():
+		for wing in footprint.fused_sections:
+			var local = on_wing(footprint,wing)
+			if local:
+				return local.anchor(wing)
 	var polygon := footprint.normalized_polygon()
 	var index := clampi(edge_index, 0, max(polygon.size() - 1, 0))
 	var a := polygon[index]
@@ -69,3 +74,24 @@ func semantic_data() -> Dictionary:
 		"width": width,
 		"height": height,
 	}
+
+# Project a perimeter anchor onto a single source wing. Never snap an invalid
+# anchor to a neighbouring storey just because the envelope is taller.
+func on_wing(owner:PCGBuildingFootprint,wing:PCGBuildingFootprint):
+	var contour := owner.normalized_polygon()
+	if edge_index<0 or edge_index>=contour.size() or floor>=wing.floors:
+		return null
+	var point := contour[edge_index].lerp(contour[(edge_index+1)%contour.size()],edge_t)
+	var poly := wing.normalized_polygon()
+	for i in poly.size():
+		var a := poly[i]
+		var b := poly[(i+1)%poly.size()]
+		if Geometry2D.get_closest_point_to_segment(point,a,b).distance_to(point)>.01:
+			continue
+		if minf(point.distance_to(a),point.distance_to(b))<width*.5:
+			continue
+		var port = duplicate(true)
+		port.edge_index = i
+		port.edge_t = point.distance_to(a)/a.distance_to(b)
+		return port
+	return null

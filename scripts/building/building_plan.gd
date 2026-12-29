@@ -2,6 +2,11 @@
 class_name PCGBuildingPlan
 extends Resource
 
+# The source layout stays separate from the hand-edited footprints.
+@export var map_data: Dictionary = {}
+@export var site: Dictionary = {}
+@export var briefs: Dictionary = {}
+@export var bindings: Dictionary = {}
 @export var master_seed: String = "fantasy-city-v1"
 @export var terrain_slope := Vector2.ZERO
 @export var footprints: Array[PCGBuildingFootprint] = []
@@ -15,6 +20,7 @@ func validation_errors() -> PackedStringArray:
 		if footprint == null:
 			errors.append("平面包含空建筑。")
 			continue
+		footprint.resolve_attic_ports(connectors_for_building(footprint.id))
 		for issue in footprint.validation_errors():
 			errors.append("%s：%s" % [footprint.id, issue])
 		if ids.has(footprint.id):
@@ -164,3 +170,6 @@ static func demo() -> PCGBuildingPlan:
 	annex.wall_material_id = &"building/wall/plaster"
 	plan.footprints.assign([main_house, tower, annex])
 	return plan
+
+func seed_for(f: PCGBuildingFootprint) -> String:
+	return str(f.seed) if site.get("lots",{}).has(String(f.id)) else master_seed

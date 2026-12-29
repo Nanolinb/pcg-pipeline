@@ -7,6 +7,7 @@ const FusedWall = preload("res://scripts/fused_wall.gd")
 const OverlapSolver = preload("res://scripts/overlap_solver.gd")
 const SmokeTestRunner = preload("res://scripts/tests/smoke_test_runner.gd")
 
+var return_to_building: Callable
 var camera: Camera3D
 var wall: PCGFusedWall
 var cylinder_host: PCGFusedWall
@@ -189,11 +190,11 @@ func _build_ui() -> void:
 	reset_button.pressed.connect(_reset_camera)
 	library_box.add_child(reset_button)
 	_add_heading(library_box, "工作台切换")
-	_add_hint(library_box, "当前：表面组件（Ctrl/⌘+1）\n切换会重新载入目标工作台。")
+	_add_hint(library_box, "当前：表面组件（Ctrl/⌘+1）\n独立面板可返回建筑工作台。")
 	var building_button := Button.new()
 	building_button.text = "建筑平面 / 廊桥（Ctrl/⌘+2）"
 	building_button.focus_mode = Control.FOCUS_NONE
-	building_button.pressed.connect(func(): get_tree().change_scene_to_file("res://scenes/building_workbench.tscn"))
+	building_button.pressed.connect(_open_building)
 	library_box.add_child(building_button)
 
 	var inspector_panel := PanelContainer.new()
@@ -409,7 +410,7 @@ func _unhandled_input(event: InputEvent) -> void:
 			status_label.text = "当前已是表面组件工作台；Ctrl/⌘+2 进入建筑平面与廊桥。"
 		elif (event.ctrl_pressed or event.meta_pressed) and event.keycode == KEY_2:
 			get_viewport().set_input_as_handled()
-			get_tree().change_scene_to_file("res://scenes/building_workbench.tscn")
+			_open_building()
 		elif event.keycode == KEY_F:
 			_reset_camera()
 		elif event.keycode == KEY_ESCAPE:
@@ -826,3 +827,9 @@ func _run_smoke_test() -> void:
 	var runner := SmokeTestRunner.new()
 	runner.main = self
 	await runner.run()
+
+func _open_building():
+	if return_to_building.is_valid():
+		return_to_building.call()
+	else:
+		get_tree().change_scene_to_file("res://scenes/building_workbench.tscn")

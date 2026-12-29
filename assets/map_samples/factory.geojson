@@ -1,0 +1,6 @@
+{"type":"FeatureCollection","pcg_units":"m","features":[
+{"type":"Feature","id":"hangar","properties":{"name":"机库","building":"warehouse","num_floors":1,"eave_height":4.8},"geometry":{"type":"Polygon","coordinates":[[[-26,-16],[4,-16],[4,-2],[-14,-2],[-14,5],[-26,5],[-26,-16]]]}},
+{"type":"Feature","id":"office","properties":{"name":"办公楼","building":"office","building:levels":4},"geometry":{"type":"Polygon","coordinates":[[[9,-16],[22,-16],[22,4],[9,4],[9,-16]]]}},
+{"type":"Feature","id":"workshop","properties":{"name":"车间","building":"workshop","num_floors":1},"geometry":{"type":"Polygon","coordinates":[[[-25,10],[1,10],[1,22],[-25,22],[-25,10]]]}},
+{"type":"Feature","id":"housing","properties":{"name":"住宅","building":"housing","num_floors":3},"geometry":{"type":"Polygon","coordinates":[[[8,10],[24,10],[24,21],[8,21],[8,10]]]}}
+]}

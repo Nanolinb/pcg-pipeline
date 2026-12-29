@@ -5,6 +5,38 @@ extends RefCounted
 # 建筑平面纯 2D 几何运算：只依赖 PackedVector2Array 与 Geometry2D，
 # 不持有 plan/节点状态，供工作台与测试直接复用。
 
+# The polygon offset library may bevel a joint or emit extra almost-collinear
+# points. Keep the source edge indices by intersecting consecutive offset lines.
+# Do not change the footprint, bridge edges, or window slots to make a room fit.
+static func wall_rooms(p:PackedVector2Array,thickness:float) -> Array[PackedVector2Array]:
+	var n := p.size()
+	if n<3 or thickness<=0. or not is_finite(thickness):
+		return []
+	var raw := Geometry2D.offset_polygon(p,-thickness,Geometry2D.JOIN_MITER)
+	if raw.size()!=1:
+		return []
+	var inside := PackedVector2Array()
+	for i in n:
+		var a := (p[i]-p[i-1]).normalized()
+		var b := (p[(i+1)%n]-p[i]).normalized()
+		var scale := 1.+a.dot(b)
+		# Do not extend extreme miters into unrelated bays.
+		if scale<.125 or a.is_zero_approx(): return []
+		inside.append(p[i]+Vector2(-a.y-b.y,a.x+b.x)*(thickness/scale))
+	for i in n:
+		var axis := (p[i]-p[i-1]).normalized()
+		if (inside[i]-inside[i-1]).dot(axis)<.001: return []
+	if PCGBuildingFootprint.signed_area(inside)<.05 or not Geometry2D.clip_polygons(inside,p).is_empty():
+		return []
+	# At a concave corner two non-adjacent miters can meet even if the
+	# library still returns a continuous (beveled) offset.
+	for i in n:
+		for j in range(i+2,n):
+			if i==0 and j==n-1: continue
+			if Geometry2D.segment_intersects_segment(inside[i-1],inside[i],inside[j-1],inside[j])!=null:
+				return []
+	return [inside]
+
 static func polygon_bounds(polygon: PackedVector2Array) -> Rect2:
 	var bounds := Rect2(polygon[0], Vector2.ZERO)
 	for point in polygon:

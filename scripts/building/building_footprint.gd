@@ -2,11 +2,15 @@
 class_name PCGBuildingFootprint
 extends Resource
 
+const Contour = preload("res://scripts/building/footprint_curve.gd")
+@export var roof: Dictionary = {}
+@export var handles := PackedVector2Array()
 @export var id: StringName = &""
 @export var polygon := PackedVector2Array()
-@export_range(1, 12, 1) var floors: int = 3
-@export_range(2.0, 5.0, 0.05) var floor_height: float = 2.6
+@export_range(1, 64, 1) var floors: int = 3
+@export_range(2.0, 24.0, 0.05) var floor_height: float = 2.6
 @export var seed: int = 1
+@export var interior_design: Dictionary = {"use":"housing","stairs":[],"halls":[]}
 @export var wall_color := Color("bca78c")
 @export var wall_material_id: StringName = &"building/wall/default"
 @export var window_component_id: StringName = &"window_basic"
@@ -29,7 +33,7 @@ var ground_elevation: float = 0.0
 
 func normalized_polygon() -> PackedVector2Array:
 	var result := PackedVector2Array()
-	for point in polygon:
+	for point in Contour.outline(self):
 		if result.is_empty() or result[-1].distance_squared_to(point) > 0.000001:
 			result.append(point)
 	if result.size() > 1 and result[0].distance_squared_to(result[-1]) <= 0.000001:
@@ -57,10 +61,48 @@ func height() -> float:
 		highest = maxf(highest, section.ground_elevation + section.height())
 	return highest - ground_elevation
 
+# Derived from the current plan. Never serialize bridge geometry in the building.
+var attic_ports := []
+
+func resolve_attic_ports(ports:Array,owner=null):
+	attic_ports.clear()
+	if owner==null and is_fused():
+		for section in fused_sections:
+			if section is PCGBuildingFootprint:
+				section.resolve_attic_ports(ports,self)
+		return
+	if ports.is_empty() or polygon.size()<3 or not preload("res://scripts/building/roof.gd").attic(self):
+		return
+	for port in ports:
+		if port==null or port.floor!=floors-1 or port.width<=0: continue
+		var local = port.on_wing(owner,self) if owner!=null else port
+		if local==null: continue
+		var door:Dictionary = local.anchor(self)
+		var a := Vector2(door.position.x,door.position.z)
+		var b := a-Vector2(door.outward.x,door.outward.z)*1.4
+		var routes = preload("res://scripts/building/interior_routes.gd")
+		attic_ports.append(routes.line(self,routes.encode(self,a,b),door.width))
+
 func validation_errors() -> PackedStringArray:
 	var errors := PackedStringArray()
+	var problem := preload("res://scripts/building/roof.gd").constraints(self)
+	if problem!="":
+		errors.append(problem)
+		return errors
 	if id.is_empty():
 		errors.append("建筑 ID 不能为空。")
+	if not handles.is_empty():
+		if handles.size()!=polygon.size()*2 or is_fused():
+			errors.append("轮廓手柄与原始顶点不匹配。")
+			return errors
+		for offset in handles:
+			if not offset.is_finite():
+				errors.append("轮廓手柄无效。")
+				return errors
+		for i in polygon.size():
+			if polygon[i].distance_to(polygon[i-1])<Contour.MIN_EDGE:
+				errors.append("轮廓节点间距至少 0.05 m。")
+				return errors
 	var normalized := normalized_polygon()
 	if normalized.size() < 3:
 		errors.append("平面轮廓至少需要三个不同顶点。")
@@ -98,6 +140,12 @@ func validation_errors() -> PackedStringArray:
 					errors.append("分区 %s 的楼层偏移不能为负数。" % section.id)
 				elif section.floors + fused_floor_offsets[index] != floors:
 					errors.append("分区 %s 未保持融合顶部差。" % section.id)
+	elif floors<1 or floors>64 or not is_finite(floor_height) or floor_height<2. or floor_height>24.:
+		errors.append("楼层须为 1–64 层，层高须为 2–24 m。")
+	elif errors.is_empty() and (interior_design != preload("res://scripts/building/interior_routes.gd").DEFAULT or preload("res://scripts/building/roof.gd").attic(self)):
+		var routes := preload("res://scripts/building/interior_routes.gd").solve(self)
+		if routes.error!="":
+			errors.append(routes.error)
 	return errors
 
 func semantic_data() -> Dictionary:
@@ -111,6 +159,7 @@ func semantic_data() -> Dictionary:
 		"floor_height": floor_height,
 		"seed": seed,
 		"wall_material_id": String(wall_material_id),
+		"interior_design": interior_design.duplicate(true),
 		"use_double_entrance": use_double_entrance,
 		"wall_panel_width": wall_panel_width,
 		"wall_panels_fused": wall_panels_fused,
@@ -122,6 +171,8 @@ func semantic_data() -> Dictionary:
 			String(double_door_component_id),
 		],
 	}
+	if not roof.is_empty():
+		data["roof"] = roof.duplicate(true)
 	if is_fused():
 		var sections: Array = []
 		for section in fused_sections:

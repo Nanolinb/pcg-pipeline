@@ -42,7 +42,7 @@ run_logged_test() {
 	local code=0
 	output="$("$@" 2>&1)" || code=$?
 	printf '%s\n' "$output"
-	if [[ "$code" -eq 0 ]] && grep -q "$marker" <<<"$output"; then
+	if [[ "$code" -eq 0 ]] && grep -q "$marker" <<<"$output" && ! grep -q "SCRIPT ERROR:" <<<"$output"; then
 		printf 'GATE_PASS: %s\n' "$name"
 	else
 		printf 'GATE_FAIL: %s (exit=%d, missing marker=%s)\n' "$name" "$code" "$marker" >&2
@@ -75,7 +75,14 @@ run_test "project versions" run_versions
 run_test "architecture guard" python3 "$ROOT_DIR/tools/check_architecture.py"
 run_logged_test "Surface Component headless smoke" "PCG_SMOKE_TEST_PASS" "$GODOT_BIN" --headless --path "$ROOT_DIR" -s scripts/tests/run_smoke_test.gd
 run_logged_test "building plan workbench" "BUILDING_TEST_RESULT: PASS" "$GODOT_BIN" --headless --path "$ROOT_DIR" -s scripts/tests/run_building_test.gd
+run_logged_test "footprint curve editing" "OUTLINE_TEST: PASS" "$GODOT_BIN" --headless --path "$ROOT_DIR" -s scripts/tests/run_outline_test.gd
+run_logged_test "interior levels and wall visibility" "INTERIOR_LEVELS: PASS" "$GODOT_BIN" --headless --path "$ROOT_DIR" -s scripts/tests/run_interior_levels_test.gd
+run_logged_test "interior templates" "INTERIOR_TEMPLATES: PASS" "$GODOT_BIN" --headless --path "$ROOT_DIR" -s scripts/tests/run_interior_templates_test.gd
 run_logged_test "wall panel unit data" "WALL_PANEL_TEST_RESULT: PASS" "$GODOT_BIN" --headless --path "$ROOT_DIR" -s scripts/tests/run_wall_panel_test.gd
+run_logged_test "native plan and L1 integration" "PLAN_INTEGRATION: PASS" "$GODOT_BIN" --headless --path "$ROOT_DIR" -s scripts/tests/run_plan_integration.gd
+run_logged_test "local GeoJSON import" "MAP_IMPORT: PASS" "$GODOT_BIN" --headless --path "$ROOT_DIR" -s scripts/tests/run_map_import.gd
+run_logged_test "map acceptance" "MAP_ACCEPTANCE: PASS" "$GODOT_BIN" --headless --path "$ROOT_DIR" -s scripts/tests/run_map_acceptance.gd
+run_logged_test "district workbench" "DISTRICT_RESULT: PASS" "$GODOT_BIN" --headless --path "$ROOT_DIR" -s scripts/tests/run_district_test.gd
 run_logged_test "skybridge network" "SKYBRIDGE_TEST_RESULT: PASS" "$GODOT_BIN" --headless --path "$ROOT_DIR" -s scripts/tests/run_skybridge_test.gd
 run_logged_test "PipeWeaver headless smoke" "PIPE_SMOKE_PASS" "$GODOT_BIN" --headless --path "$ROOT_DIR/PipeWeaver" res://tests/pipeweaver_smoke.tscn
 run_logged_test "PipeWeaver preset catalog" "PRESET_CATALOG_RESULT: PASS" "$GODOT_BIN" --headless --path "$ROOT_DIR/PipeWeaver" res://tests/pipe_preset_catalog_test.tscn
