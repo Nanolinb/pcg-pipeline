@@ -107,6 +107,7 @@ func build(section_resources: Array) -> Dictionary:
 			for level in range(1, section.floors+int(Routes.Roof.attic(section))):
 				var base := section.ground_elevation+level*section.floor_height
 				var holes: Array = cuts.get("%s:%d" % [section.id,roundi(base*1000)],[]).duplicate()
+				holes.append_array(Routes.Hangar.voids(routes.hangar,level*section.floor_height))
 				var below: Dictionary = routes.levels[level-1].stair
 				if not below.is_empty():
 					holes.append(below.zone)
@@ -250,6 +251,9 @@ func _place(root: Node3D,section: PCGBuildingFootprint,parts: Array,kind: String
 	return MeshBuildUtil.triangle_count(node.mesh)
 
 func _column_parts(section: PCGBuildingFootprint,zones: Array, anchored := false,plans := []) -> Array:
+	# Galleries are cantilevered. No posts can stand in the clear span
+	# or terminate over an entrance where the lower slab was cut.
+	if Routes.Hangar.active(section): return []
 	# Automatic infill posts belong to open plans only.
 	var levels := {}
 	for level in section.floors:
@@ -408,6 +412,7 @@ func _blocked_zones(section) -> Array:
 	var blocked := []
 	var routes := Routes.solve(section)
 	for level in routes.get("levels",[]):
+		blocked.append_array(level.voids)
 		for wall in level.walls: blocked.append(wall.zone)
 		for hall in level.halls: blocked.append(hall.zone)
 		if not level.stair.is_empty(): blocked.append(level.stair.zone)

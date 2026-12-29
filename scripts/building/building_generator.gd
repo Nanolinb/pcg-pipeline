@@ -177,7 +177,7 @@ func _build_single(footprint: PCGBuildingFootprint, master_seed: String,
 	passage_openings.append_array(shared_ports)
 	var manual := []
 	for item in footprint.mounts:
-		var opening := Mount.hole(item)
+		var opening := Mount.hole(item,footprint.floor_height)
 		for port in passage_openings:
 			if Mount.conflict(opening,port):
 				root.free()
@@ -212,6 +212,8 @@ func _build_single(footprint: PCGBuildingFootprint, master_seed: String,
 	var roof_drying := catalog.get_definition(footprint.roof_drying_component_id)
 	var balcony := catalog.get_definition(footprint.balcony_component_id)
 	var drying_variants := catalog.in_role(Definition.Role.WINDOW_DRYING_ROD)
+	var hangar := Mount.Hangar.active(footprint)
+	var industrial:bool = hangar and footprint.interior_design.get("use")=="warehouse"
 	var entrance := _choose_entrance(polygon, door, window, footprint.id, obstacles, base_elevation)
 	var occupied: Array[Dictionary] = []
 	var placed_openings: Array[Dictionary] = []
@@ -292,12 +294,13 @@ func _build_single(footprint: PCGBuildingFootprint, master_seed: String,
 					"open": is_open, "depth": InteriorGenerator.WALL_THICKNESS,
 				})
 				if floor_index == 0:
-					if random.randf() < 0.24:
+					if random.randf() < 0.24 and not industrial:
 						var awning_y := center_y + window.size.y * scale_factor * 0.5 + 0.22
 						count += _add_decoration(components, awning, _facade_transform(a, b, t, awning_y),
 							Vector3.ONE, footprint.id, base_elevation, polygon, edge_index, t, obstacles, occupied, slot_id, diagnostics)
 					continue
 				var choice := random.randf()
+				if industrial: continue
 				var force_balcony: bool = edge_index == entrance.get("edge", -2) and floor_index == 1 and bay == 0
 				if force_balcony or choice < 0.1:
 					var balcony_y := center_y - window.size.y * scale_factor * 0.5 + balcony.size.y * 0.35
@@ -316,11 +319,12 @@ func _build_single(footprint: PCGBuildingFootprint, master_seed: String,
 		var roof_transform := Transform3D(Basis.IDENTITY, Vector3(roof_point.x, height + roof.size.y * 0.5, roof_point.y))
 		count += _add_component(components, roof, roof_transform, Vector3.ONE, footprint.id)
 		occupied.append({"bounds": _component_bounds(roof, roof_transform, Vector3.ONE, base_elevation), "host_id": &"roof_hatch"})
-		var drying_transform := _roof_drying_transform(polygon, roof_drying, parapet, roof_point, height, occupied, base_elevation)
-		if not drying_transform.is_empty():
-			count += _add_component(components, roof_drying, drying_transform["transform"], Vector3.ONE, footprint.id)
-		else:
-			diagnostics["rejected"] += 1
+		if not industrial:
+			var drying_transform := _roof_drying_transform(polygon, roof_drying, parapet, roof_point, height, occupied, base_elevation)
+			if not drying_transform.is_empty():
+				count += _add_component(components, roof_drying, drying_transform["transform"], Vector3.ONE, footprint.id)
+			else:
+				diagnostics["rejected"] += 1
 	# Keep original slot identities across fusion/separation. Suppress only
 	# decorations crossing a newly opened interior passage, without rerolling.
 	for port in shared_ports+manual:
@@ -347,7 +351,7 @@ func _build_single(footprint: PCGBuildingFootprint, master_seed: String,
 			root.free()
 			return {"root":null,"errors":PackedStringArray(["找不到门窗组件"])}
 		var size := Vector3(m.width*.001,m.height*.001,definition.size.z)
-		var tf := Mount.transform_for(polygon,m)
+		var tf := Mount.transform_for(polygon,m,0.,footprint.floor_height)
 		count += _add_component(components,definition,tf,size/definition.size,footprint.id)
 		var node := components.get_child(-1) as MeshInstance3D
 		if m.kind=="hangar_door_basic":
@@ -396,7 +400,8 @@ func _build_single(footprint: PCGBuildingFootprint, master_seed: String,
 		root.add_child(visual)
 	var shell_caps := MeshInstance3D.new()
 	shell_caps.name = "BuildingCaps" if body != null else "WallCaps"
-	shell_caps.mesh = MeshFactory.caps(polygon, height, passage_openings, Roof.space(footprint.roof)=="closed")
+	var ceiling := Roof.space(footprint.roof)=="closed" and not (pitched and hangar)
+	shell_caps.mesh = MeshFactory.caps(polygon,height,passage_openings,ceiling)
 	var cap_material := wall_material.duplicate() as StandardMaterial3D
 	cap_material.cull_mode = BaseMaterial3D.CULL_DISABLED
 	shell_caps.material_override = cap_material

@@ -116,6 +116,8 @@ static func _facing(center:Vector2,outward:Vector2,skin:Array,plan:Dictionary,ow
 	for poly in skin:
 		if Geometry2D.clip_polygons(path.zone,poly).is_empty(): inside = true
 	if not inside: return door
+	for zone in plan.get("floor_holes",[]):
+		if not Geometry2D.intersect_polygons(path.zone,zone).is_empty(): return door
 	for wall in plan.walls:
 		if wall!=own and not Routes._free(path,[wall]): return door
 	for key in ["stair","incoming"]:
@@ -130,7 +132,9 @@ static func inspect(f:PCGBuildingFootprint,plan:Dictionary) -> Dictionary:
 	if plan.walls.is_empty(): return result
 	var skin := FootprintGeometryOps.wall_rooms(f.normalized_polygon(),Routes.INSET)
 	if skin.is_empty(): return result
-	var spaces := _spaces(skin,plan.walls)
+	var barriers:Array = plan.walls.duplicate()
+	for zone in plan.get("floor_holes",[]): barriers.append({"zone":zone})
+	var spaces := _spaces(skin,barriers)
 	for hall in plan.halls:
 		var id := _which(spaces,(hall.a+hall.b)*.5)
 		if id>=0: spaces[id].hall = true
@@ -166,7 +170,7 @@ static func report(f:PCGBuildingFootprint,solved:Dictionary,level:int) -> Dictio
 		if level>=0 and i!=level: continue
 		if level<0 and f.interior_design.get("levels",{}).get(str(i),{}).has("walls"): continue
 		var plan:Dictionary = solved.levels[i]
-		var key := [Routes.effective(f.interior_design,i).halls,plan.stair.get("zone"),plan.incoming.get("zone")]
+		var key := [Routes.effective(f.interior_design,i).halls,plan.stair.get("zone"),plan.incoming.get("zone"),plan.get("floor_holes",[])]
 		if not cache.has(key): cache[key] = inspect(f,plan)
 		var item:Dictionary = cache[key]
 		var issues:int = item.missing+item.away+item.blocked

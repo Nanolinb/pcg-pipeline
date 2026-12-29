@@ -96,8 +96,8 @@ static func _edge_cuts(length: float, panel_width: float, openings: Array) -> Ar
 			unique.append(cut)
 	return unique
 
-# 开口归类取最高优先级：passage > door > window > solid。门窗按中心归属，避免
-# 相邻开间互相吞并；通道按实际覆盖归类，且其边界已加入墙板切点。
+# 开口归类取最高优先级：passage > door > window > solid。自动门窗按中心归属。
+# 通道和手动开口按实际覆盖归类，包含跨层大门经过的每一层。
 static func _edge_panel(building_id: String, edge_index: int, floor_index: int,
 			panel_index: int, s0: float, s1: float, y0: float, y1: float,
 			openings: Array) -> Dictionary:
@@ -114,7 +114,7 @@ static func _edge_panel(building_id: String, edge_index: int, floor_index: int,
 		if o_s1 <= s0 or o_s0 >= s1:
 			continue
 		var kind := _opening_kind(opening)
-		if kind != PanelKind.PASSAGE:
+		if kind != PanelKind.PASSAGE and not opening.get("mounted",false):
 			var center_s := (o_s0 + o_s1) * 0.5
 			var center_y := (o_y0 + o_y1) * 0.5
 			if center_s < s0 or center_s >= s1 or center_y < y0 or center_y >= y1:

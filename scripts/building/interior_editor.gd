@@ -437,6 +437,19 @@ static func _paint_wall(view: Control,wall: Dictionary,project_point: Callable):
 
 
 static func paint_routes(view: Control,plan: Dictionary,project_point: Callable,height: float):
+	var voids:Array = plan.get("voids",[])
+	if not voids.is_empty():
+		var outline:PackedVector2Array = voids[0]
+		for i in range(1,voids.size()):
+			var joined := Geometry2D.merge_polygons(outline,voids[i])
+			if joined.size()==1: outline = joined[0]
+		var pts := PackedVector2Array()
+		for corner in outline: pts.append(project_point.call(corner))
+		view.draw_colored_polygon(pts,Color("101c2afa"))
+		var at := FootprintGeometryOps.polygon_bounds(pts).get_center()
+		pts.append(pts[0])
+		view.draw_polyline(pts,Color("e7ae68"),1.5,true)
+		view.draw_string(view.get_theme_default_font(),at+Vector2(-26,5),"通高挑空",HORIZONTAL_ALIGNMENT_LEFT,-1,13,Color("ffd499"))
 	for field in ["halls","walls","stair","incoming"]:
 		var routes: Array = plan[field] if plan[field] is Array else [plan[field]]
 		for route in routes:

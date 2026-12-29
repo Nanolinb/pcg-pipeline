@@ -12,7 +12,8 @@
 ## 文档清单
 
 ### 建筑标准组件（assets/building_components/）
-- `window_basic.md` — 标准木框窗
+- [window_basic.md](window_basic.md) — 标准木框窗、多层放置和窗台高度
+- [hangar_space.md](hangar_space.md) — 跨层机库门、中央挑空与沿墙回廊
 - [hangar_door_basic.md](hangar_door_basic.md) — 机库门、主视图拖放、宽高手柄、实墙开洞与开关
 - `door_basic.md` — 标准入口门
 - `parapet_basic.md` — 屋顶女儿墙

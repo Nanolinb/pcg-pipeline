@@ -11,6 +11,7 @@ const MAX_RISE = .18
 const INSET = .18
 const ROUTE_CLEARANCE = .025
 const HALL_ERROR = "通道至少 0.5 m，整条通道须在内墙以内"
+const Hangar = preload("res://scripts/building/hangar_space.gd")
 const Roof = preload("res://scripts/building/roof.gd")
 const Factory = preload("res://scripts/building/building_mesh_factory.gd")
 
@@ -395,7 +396,9 @@ static func solve(f) -> Dictionary:
 				return _empty("楼层字段错误")
 		if not Roof.attic(f) and int(key)==f.floors-1 and changes.has("stairs") and not changes.stairs.is_empty():
 			return _empty("顶层不能设置上行梯，请先恢复该层")
-	var standard := _solve_floor(f,effective(spec,-1),{},true)
+	var space := Hangar.solve(f)
+	if space.error!="": return _empty(space.error)
+	var standard := _solve_floor(f,effective(spec,-1),{},true,false,Hangar.voids(space,0.))
 	if standard.error!="":
 		standard.error = "标准层 · "+standard.error
 		return standard
@@ -405,7 +408,10 @@ static func solve(f) -> Dictionary:
 	var warnings := PackedStringArray()
 	for index in f.floors:
 		var attic:bool = index==f.floors-1 and Roof.attic(f)
-		var floor_plan := _solve_floor(f,effective(spec,index),incoming,index<f.floors-1 or attic,attic)
+		var holes := Hangar.voids(space,index*f.floor_height)
+		var floor_plan := _solve_floor(f,effective(spec,index),incoming,index<f.floors-1 or attic,attic,holes,index)
+		if not holes.is_empty() and floor_plan.warning!="":
+			return _empty("%dF · 回廊无可用梯位，请加宽回廊或调整楼梯" % (index+1))
 		if floor_plan.error!="":
 			return _empty("%dF · %s" % [index+1,floor_plan.error])
 		if floor_plan.warning!="":
@@ -413,6 +419,7 @@ static func solve(f) -> Dictionary:
 		levels.append(floor_plan)
 		incoming = floor_plan.stair
 		zones.append_array(floor_plan.zones)
+	standard.hangar = space
 	standard.levels = levels
 	standard.zones = zones
 	standard.warning = " / ".join(warnings)
@@ -433,6 +440,7 @@ static func _padded(route: Dictionary, pad: float) -> Dictionary:
 
 static func _clear(flight: Dictionary, out: Dictionary) -> bool:
 	var full := _padded(flight,LANDING)
+	if not _free(full,out.get("reserved",[])): return false
 	if not _free(flight,out.halls) or not _free(full,out.walls) or not _free(full,out.get("ports",[])):
 		return false
 	var below: Dictionary = out.incoming
@@ -440,12 +448,19 @@ static func _clear(flight: Dictionary, out: Dictionary) -> bool:
 		return true
 	return _free(full,[below]) and _free(flight,[_padded(below,LANDING)])
 
-static func _solve_floor(f,spec: Dictionary,incoming: Dictionary,up: bool,attic := false) -> Dictionary:
+static func _solve_floor(f,spec: Dictionary,incoming: Dictionary,up: bool,attic := false,voids:=[],index:=0) -> Dictionary:
 	var out := _empty()
 	out.incoming = incoming
+	out.voids = voids
+	out.floor_holes = voids if index>0 else []
+	out.reserved = []
+	for zone in voids:
+		out.reserved.append({"zone":zone})
+		out.zones.append(zone)
 	if attic:
 		out.ports = f.attic_ports
 		for port in out.ports:
+			if not _free(port,out.reserved): return _empty("挑空区与阁楼廊桥入口冲突")
 			if not incoming.is_empty() and not _free(port,[incoming]):
 				return _empty("下层梯洞与廊桥入口冲突，请调整下层楼梯")
 			out.zones.append(port.zone)
@@ -468,6 +483,8 @@ static func _solve_floor(f,spec: Dictionary,incoming: Dictionary,up: bool,attic 
 				route = line(f,coords,AISLE[spec.use])
 				if route.a.distance_to(route.b)<.5 or not _fits(f,route,0):
 					return _empty(HALL_ERROR)
+			if (wall or index>0) and not _free(route,out.reserved):
+				return _empty("保留手绘隔墙和通道，请避开机库挑空区及门口")
 			if wall and attic and not _free(route,out.ports):
 				return _empty("保留手绘墙 · 请为廊桥预留入口")
 			if wall and not _free(route,out.halls):
@@ -491,6 +508,7 @@ static func _solve_floor(f,spec: Dictionary,incoming: Dictionary,up: bool,attic 
 			return _empty("梯段须在内墙内，起止各留 0.48 m 平台")
 		if attic and not _free(_padded(flight,LANDING),out.ports):
 			return _empty("保留手绘梯 · 请避开廊桥入口")
+		if not _free(_padded(flight,LANDING),out.reserved): return _empty("保留手绘梯，请避开挑空区和机库门")
 		if not _clear(flight,out):
 			return _empty("楼梯与通道、隔墙或下层梯洞冲突")
 		if attic:
@@ -527,7 +545,8 @@ static func _auto_stair(f,count: int,width: float,out: Dictionary,patches := [])
 				var center := Roof.BOUNDS.polygon_bounds(p).get_center()
 				offsets.append((center-a).dot(n))
 			var shifts := [0.]
-			if not patches.is_empty():
+			if not out.get("reserved",[]).is_empty(): shifts.append_array([-.25,.25,-.45,.45])
+			elif not patches.is_empty():
 				shifts.append_array([-.25,.25])
 			for shift in shifts:
 				for dist in offsets:
@@ -577,7 +596,7 @@ static func slab(poly: PackedVector2Array,holes: Array,thickness: float) -> Arra
 	var pieces := [poly]
 	for hole in holes:
 		var next := []
-		var mid: Vector2 = (hole[0]+hole[2])*.5
+		var mid := FootprintGeometryOps.polygon_bounds(hole).get_center()
 		for shape in pieces:
 			if Geometry2D.intersect_polygons(shape,hole).is_empty():
 				next.append(shape)

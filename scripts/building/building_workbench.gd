@@ -264,7 +264,8 @@ func _build_ui() -> void:
 	toolbar.move_child(attachment_button,2)
 	var draft := MenuButton.new()
 	draft.text = "实验 ▾"
-	var actions := [["平面图导入",_open_mask],["样本沿路布置",_open_sample],["道路草案",_open_layout],["审阅布置提案",_review_layout]]
+	var actions := [["平面图导入",_open_mask],["样本沿路布置",_open_sample],["道路草案",_open_layout],["审阅布置提案",_review_layout],
+		["添加四层机库示例",mount_editor.add_example]]
 	for item in actions:
 		draft.get_popup().add_item(item[0])
 	draft.get_popup().id_pressed.connect(func(i): actions[i][1].call())

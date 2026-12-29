@@ -112,7 +112,9 @@ func validation_errors() -> PackedStringArray:
 		errors.append("平面轮廓面积必须大于 0.05 平方米。")
 	if not mounts.is_empty():
 		var issue := preload("res://scripts/building/facade_mount.gd").validate(self,normalized)
-		if issue!="": errors.append(issue)
+		if issue!="":
+			errors.append(issue)
+			return errors
 	if wall_panel_width < 0.4 or wall_panel_width > 4.0:
 		errors.append("墙板宽度必须在 0.4 到 4.0 米之间。")
 	for index in normalized.size():
@@ -146,7 +148,7 @@ func validation_errors() -> PackedStringArray:
 					errors.append("分区 %s 未保持融合顶部差。" % section.id)
 	elif floors<1 or floors>64 or not is_finite(floor_height) or floor_height<2. or floor_height>24.:
 		errors.append("楼层须为 1–64 层，层高须为 2–24 m。")
-	elif errors.is_empty() and (interior_design != preload("res://scripts/building/interior_routes.gd").DEFAULT or preload("res://scripts/building/roof.gd").attic(self)):
+	elif errors.is_empty() and (not mounts.is_empty() or interior_design != preload("res://scripts/building/interior_routes.gd").DEFAULT or preload("res://scripts/building/roof.gd").attic(self)):
 		var routes := preload("res://scripts/building/interior_routes.gd").solve(self)
 		if routes.error!="":
 			errors.append(routes.error)

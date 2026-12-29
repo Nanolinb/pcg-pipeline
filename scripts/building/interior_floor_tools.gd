@@ -219,6 +219,8 @@ func _slice(node: Node,cut: float,palette: Dictionary):
 		var color: Color = {"stair_flight":Color("edab61"),"floor_steps":Color("edab61"),
 			"corridor":Color("35bda9"),"partition":Color("e0e7dc"),"door_leaf":Color("f19c49"),"door_trim":Color("33434b"),"interior":Color("c6d2d6"),
 			"floor_slab":Color("647582"),"building_caps":Color("647582")}.get(kind,Color("9aabae"))
+		if not layout.get("voids",[]).is_empty() and kind in ["floor_slab","building_caps"]:
+			color = Color("94c3c7") if int(node.get_meta("floor",0))==level else Color("263c50")
 		if not palette.has(color):
 			var mat := ShaderMaterial.new()
 			mat.shader = cut_shader
