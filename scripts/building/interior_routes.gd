@@ -418,6 +418,12 @@ static func solve(f) -> Dictionary:
 	standard.warning = " / ".join(warnings)
 	return standard
 
+static func lost_stair(before: Dictionary,after: Dictionary) -> String:
+	for i in before.levels.size():
+		if not before.levels[i].stair.is_empty() and after.levels[i].stair.is_empty():
+			return "%dF 原有楼梯将被阻断，请调整位置" % [i+1]
+	return ""
+
 static func _padded(route: Dictionary, pad: float) -> Dictionary:
 	var zone: PackedVector2Array = route.zone.duplicate()
 	var axis: Vector2 = (route.b-route.a).normalized()

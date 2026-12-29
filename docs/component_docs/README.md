@@ -13,6 +13,7 @@
 
 ### 建筑标准组件（assets/building_components/）
 - `window_basic.md` — 标准木框窗
+- [hangar_door_basic.md](hangar_door_basic.md) — 机库门、主视图拖放、宽高手柄、实墙开洞与开关
 - `door_basic.md` — 标准入口门
 - `parapet_basic.md` — 屋顶女儿墙
 - `corner_post_basic.md` — 墙角立柱
@@ -32,6 +33,9 @@
 - `building_workbench.md` — 建筑平面工作台
 - `building_generator.md` — 建筑生成器
 - [interior_templates.md](interior_templates.md) — 室内原型、线稿导入、楼层复用、外围复制与裁切
+- [wall_slide.md](wall_slide.md) — 外墙与隔墙平移、连接保持、选房应用全楼
+- [room_tool.md](room_tool.md) — 选房、入口换向和拖动门位
+- [room_access.md](room_access.md) — 裁切后检查封闭房间、门洞与通道
 - `building_interior_generator.md` — 复合建筑内部结构生成器
 - `skybridge_system.md` — 廊桥连接系统
 - `pipeweaver.md` — PipeWeaver 管道工具

@@ -31,6 +31,7 @@ enum Geometry {
 	BALCONY,
 	DOUBLE_DOOR,
 	SKYBRIDGE,
+	HANGAR_DOOR,
 }
 
 @export var id: StringName = &""

@@ -148,7 +148,7 @@ func build(section_resources: Array) -> Dictionary:
 				strips.append_array(Routes.parts(hall,low,low+.027,false))
 			if not strips.is_empty():
 				triangle_count += _place(root,section,strips,"corridor",level,hall_material)
-		var columns := _column_parts(section,routes.zones+reserved)
+		var columns := _column_parts(section,reserved,false,routes.levels)
 		if not columns.is_empty():
 			var visual := MeshInstance3D.new()
 			visual.name = "Columns_%s" % section.id
@@ -249,7 +249,26 @@ func _place(root: Node3D,section: PCGBuildingFootprint,parts: Array,kind: String
 	root.add_child(node)
 	return MeshBuildUtil.triangle_count(node.mesh)
 
-func _column_parts(section: PCGBuildingFootprint,zones: Array, anchored := false) -> Array:
+func _column_parts(section: PCGBuildingFootprint,zones: Array, anchored := false,plans := []) -> Array:
+	# Automatic infill posts belong to open plans only.
+	var levels := {}
+	for level in section.floors:
+		if Routes.effective(section.interior_design,level).walls.is_empty():
+			var blocked := zones.duplicate()
+			if not plans.is_empty():
+				blocked.append_array(plans[level].zones)
+				if not plans[level].incoming.is_empty():
+					blocked.append(Routes._padded(plans[level].incoming,Routes.LANDING).zone)
+			if level==0:
+				for m in section.mounts:
+					if m.kind!="hangar_door_basic": continue
+					var opening := preload("res://scripts/building/facade_mount.gd").transform_for(section.normalized_polygon(),m)
+					var start := Vector2(opening.origin.x,opening.origin.z)
+					var inward := -Vector2(opening.basis.z.x,opening.basis.z.z)
+					var depth := FootprintGeometryOps.polygon_bounds(section.normalized_polygon()).size.length()
+					blocked.append(Routes._strip(start,start+inward*depth,m.width*.001))
+			levels[level] = blocked
+	if levels.is_empty(): return []
 	var polygon := section.normalized_polygon()
 	if polygon.is_empty():
 		return []
@@ -269,17 +288,9 @@ func _column_parts(section: PCGBuildingFootprint,zones: Array, anchored := false
 				if closest.distance_to(center)<WALL_THICKNESS+COLUMN_SIZE*sqrt(.5):
 					clear = false
 					break
-			for zone in zones:
-				if Geometry2D.is_point_in_polygon(center,zone):
-					clear = false
-					break
-				for i in zone.size():
-					var q := Geometry2D.get_closest_point_to_segment(center,zone[i],zone[(i+1)%zone.size()])
-					if q.distance_to(center)<.13:
-						clear = false
-						break
 			if clear and Geometry2D.is_point_in_polygon(Vector2(x, y), polygon):
-				for level in section.floors:
+				for level in levels:
+					if _column_blocked(center,levels[level]): continue
 					var height := section.floor_height - (SLAB_THICKNESS if level < section.floors - 1 else 0.0)
 					parts.append({
 						"size": Vector3(COLUMN_SIZE, height, COLUMN_SIZE),
@@ -289,9 +300,19 @@ func _column_parts(section: PCGBuildingFootprint,zones: Array, anchored := false
 		x += COLUMN_SPACING
 	# In a small fused section the only world-grid column may lie inside
 	# the new stairwell. Try the same pitch anchored to the inset instead.
-	if parts.is_empty() and not anchored and not zones.is_empty():
-		return _column_parts(section,zones,true)
+	if parts.is_empty() and not anchored and (not zones.is_empty() or not plans.is_empty()):
+		return _column_parts(section,zones,true,plans)
 	return parts
+
+func _column_blocked(center:Vector2,zones:Array) -> bool:
+	for zone in zones:
+		if Geometry2D.is_point_in_polygon(center,zone):
+			return true
+		for i in zone.size():
+			var q := Geometry2D.get_closest_point_to_segment(center,zone[i],zone[(i+1)%zone.size()])
+			if q.distance_to(center)<.13:
+				return true
+	return false
 
 func _nearest_floor_level(section: PCGBuildingFootprint, elevation: float) -> int:
 	var nearest := -1

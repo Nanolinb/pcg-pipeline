@@ -3,6 +3,7 @@ class_name PCGBuildingFootprint
 extends Resource
 
 const Contour = preload("res://scripts/building/footprint_curve.gd")
+@export var mounts:Array = []
 @export var roof: Dictionary = {}
 @export var handles := PackedVector2Array()
 @export var id: StringName = &""
@@ -109,6 +110,9 @@ func validation_errors() -> PackedStringArray:
 		return errors
 	if absf(signed_area(normalized)) < 0.05:
 		errors.append("平面轮廓面积必须大于 0.05 平方米。")
+	if not mounts.is_empty():
+		var issue := preload("res://scripts/building/facade_mount.gd").validate(self,normalized)
+		if issue!="": errors.append(issue)
 	if wall_panel_width < 0.4 or wall_panel_width > 4.0:
 		errors.append("墙板宽度必须在 0.4 到 4.0 米之间。")
 	for index in normalized.size():
@@ -171,6 +175,7 @@ func semantic_data() -> Dictionary:
 			String(double_door_component_id),
 		],
 	}
+	if not mounts.is_empty(): data["mounts"] = mounts.duplicate(true)
 	if not roof.is_empty():
 		data["roof"] = roof.duplicate(true)
 	if is_fused():

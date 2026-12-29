@@ -5,6 +5,7 @@ extends Control
 signal footprint_selected(id: StringName, additive: bool)
 signal section_selected(id: StringName)
 signal outline_selected(hit: Dictionary)
+signal slide_error(message:String)
 signal vertex_drag_started(id: StringName)
 signal footprint_edited(id: StringName)
 signal footprint_move_started(id: StringName)
@@ -59,6 +60,10 @@ var _drag_node: int = -1
 var _drag_handle: StringName = &""
 var _drag_connector: StringName = &""
 var _drag_building := false
+var edge_selection := {}
+var edge_drag := false
+var edge_preview := {}
+const Slide = preload("res://scripts/building/wall_slide.gd")
 var _last_building_world := Vector2.ZERO
 var _pan_offset := Vector2.ZERO
 var _panning := false
@@ -158,6 +163,7 @@ func _on_outline(poly: PackedVector2Array,p: Vector2) -> bool:
 	return false
 
 func _insert_knot(position: Vector2):
+	edge_selection = {}
 	var hit := _pick_outline(position)
 	if hit.is_empty():
 		return
@@ -223,6 +229,7 @@ func select_footprint(id: StringName) -> void:
 	queue_redraw()
 
 func set_selection(ids: Array[StringName], primary: StringName) -> void:
+	if edge_selection.get("id",&"")!=primary: edge_selection = {}
 	if not outline_focus.is_empty() and outline_focus.id!=primary:
 		focus_knot({})
 	selected_ids = ids.duplicate()
@@ -295,6 +302,9 @@ func _pixels_per_meter() -> float:
 	return maxf(1.0, minf(size.x, size.y) / 14.0) * _zoom
 
 func cancel_vertex_drag():
+	edge_drag = false
+	edge_preview = {}
+	edge_selection = {}
 	_drag_id = &""
 	_drag_section_id = &""
 	_pending_crossing = {}
@@ -338,7 +348,12 @@ func _gui_input(event: InputEvent) -> void:
 		else:
 			if event.button_index == MOUSE_BUTTON_LEFT:
 				if _drag_vertex >= 0:
-					vertex_drag_finished.emit(_drag_id)
+					if edge_drag:
+						_slide_edge(event.position,true)
+						edge_drag = false
+						edge_preview = {}
+						queue_redraw()
+					if _drag_vertex>=0: vertex_drag_finished.emit(_drag_id)
 					_drag_id = &""
 					_drag_section_id = &""
 					_drag_intersection.clear()
@@ -369,6 +384,8 @@ func _gui_input(event: InputEvent) -> void:
 			connector_moved.emit(_drag_connector,
 				Vector3(snappedf(point.x, 0.25), 0.0, snappedf(point.y, 0.25)))
 			queue_redraw()
+		elif edge_drag:
+			_slide_edge(event.position,false)
 		elif _drag_vertex >= 0:
 			if not _moved_knot and event.position.distance_to(_last_pan_position)<.5:
 				return
@@ -433,6 +450,7 @@ func _gui_input(event: InputEvent) -> void:
 
 func _handle_footprint_click(position: Vector2, additive: bool = false) -> void:
 	_hover = {}
+	edge_selection = {}
 	_moved_knot = false
 	_outline_side = _handle_hit(position)
 	var vertex_hit := outline_focus if _outline_side>=0 else _pick_vertex(position)
@@ -450,6 +468,17 @@ func _handle_footprint_click(position: Vector2, additive: bool = false) -> void:
 		outline_selected.emit({} if crossing else vertex_hit)
 	else:
 		outline_selected.emit({})
+		if outline_bar and not additive:
+			var hit := _pick_outline(position)
+			if not hit.is_empty() and world_to_screen(hit.point).distance_to(position)<=6.:
+				edge_selection = hit
+				_drag_id = hit.id
+				_drag_vertex = hit.index
+				edge_drag = true
+				footprint_selected.emit(hit.id,false)
+				vertex_drag_started.emit(hit.id)
+				section_selected.emit(hit.section_id)
+				return
 		var footprint := _pick_footprint(screen_to_world(position))
 		if footprint != null:
 			selected_id = footprint.id
@@ -462,6 +491,33 @@ func _handle_footprint_click(position: Vector2, additive: bool = false) -> void:
 			footprint_move_started.emit(selected_id)
 		else:
 			_panning = true
+
+func _slide_edge(position:Vector2,commit:bool):
+	var f := _target(edge_selection)
+	if not f: return
+	var delta := screen_to_world(position)-screen_to_world(_last_pan_position)
+	edge_preview = Slide.exterior(f,edge_selection.index,delta)
+	queue_redraw()
+	if not commit: return
+	if edge_preview.error!="":
+		slide_error.emit(edge_preview.error)
+	elif edge_preview.target!=f:
+		f.polygon = edge_preview.target.polygon
+		f.interior_design = edge_preview.target.interior_design
+		footprint_edited.emit(_drag_id)
+
+func _paint_edge():
+	if interaction_mode!=InteractionMode.FOOTPRINT: return
+	var f := _target(edge_selection)
+	if not f or edge_selection.index>=f.polygon.size(): return
+	var target:PCGBuildingFootprint = edge_preview.get("target",f)
+	var tint := Color("6cf2df" if edge_preview.get("error","")=="" else "ff8272")
+	var indices := []
+	var line := Contour.sample(target,indices)
+	for i in line.size():
+		var active:bool = indices[i]==edge_selection.index
+		if active or edge_drag:
+			draw_line(world_to_screen(line[i]),world_to_screen(line[(i+1)%line.size()]),tint,4. if active else 1.6,true)
 
 func _section_at_point(footprint: PCGBuildingFootprint, point: Vector2) -> StringName:
 	for section in footprint.fused_sections:
@@ -771,6 +827,7 @@ func _draw() -> void:
 	_draw_connectors()
 	_draw_skybridges()
 	_draw_knots()
+	_paint_edge()
 
 func _draw_connectors() -> void:
 	var font := get_theme_default_font()

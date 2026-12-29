@@ -104,12 +104,18 @@ func geometries():
 			for t in T.presets():
 				var f := corner()
 				f.polygon = Transform2D(angle,Vector2(14.5,-2.8))*f.polygon
-				var r := T.fit(t,f,-1,true,turn)
+				var r := T.fit(t,f,-1,true,turn,null,false)
+				var clean := T.fit(t,f,-1,true,turn)
 				var label := "%s %s %s " % [angle,turn,t.name]
 				check(r.error=="",label+r.error)
 				if r.error!="":
 					continue
 				check(r.stats.copies>0 and r.stats.cut>0,label+"copies")
+				check(clean.error=="",label+"cleanup")
+				if clean.error=="":
+					check(clean.access.issues<=r.access.issues and clean.access.ok>=r.access.ok,label+"access")
+					check(clean.spec.walls.slice(0,t.layout.walls.size())==r.spec.walls.slice(0,t.layout.walls.size()),label+"original core")
+					check(clean.plan.stair==r.plan.stair,label+"stairs protected")
 				var count: int = t.layout.walls.size()
 				for i in count:
 					var item: Variant = t.layout.walls[i]

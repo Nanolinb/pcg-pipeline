@@ -78,6 +78,8 @@ run_logged_test "building plan workbench" "BUILDING_TEST_RESULT: PASS" "$GODOT_B
 run_logged_test "footprint curve editing" "OUTLINE_TEST: PASS" "$GODOT_BIN" --headless --path "$ROOT_DIR" -s scripts/tests/run_outline_test.gd
 run_logged_test "interior levels and wall visibility" "INTERIOR_LEVELS: PASS" "$GODOT_BIN" --headless --path "$ROOT_DIR" -s scripts/tests/run_interior_levels_test.gd
 run_logged_test "interior templates" "INTERIOR_TEMPLATES: PASS" "$GODOT_BIN" --headless --path "$ROOT_DIR" -s scripts/tests/run_interior_templates_test.gd
+run_logged_test "room editing" "ROOM_EDITING: PASS" "$GODOT_BIN" --headless --path "$ROOT_DIR" -s scripts/tests/run_room_editing.gd
+run_logged_test "facade mounts" "FACADE_MOUNT: PASS" "$GODOT_BIN" --headless --path "$ROOT_DIR" -s scripts/tests/run_facade_mount.gd
 run_logged_test "wall panel unit data" "WALL_PANEL_TEST_RESULT: PASS" "$GODOT_BIN" --headless --path "$ROOT_DIR" -s scripts/tests/run_wall_panel_test.gd
 run_logged_test "native plan and L1 integration" "PLAN_INTEGRATION: PASS" "$GODOT_BIN" --headless --path "$ROOT_DIR" -s scripts/tests/run_plan_integration.gd
 run_logged_test "local GeoJSON import" "MAP_IMPORT: PASS" "$GODOT_BIN" --headless --path "$ROOT_DIR" -s scripts/tests/run_map_import.gd

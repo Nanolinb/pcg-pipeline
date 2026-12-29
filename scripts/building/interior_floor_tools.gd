@@ -2,6 +2,7 @@ extends VBoxContainer
 
 const Routes = preload("res://scripts/building/interior_routes.gd")
 const Editor = preload("res://scripts/building/interior_editor.gd")
+var rooms := preload("res://scripts/building/room_tool.gd").new()
 var wall_tools := Editor.WallTools.new()
 var host
 var view: PCGBuildingPlanEditor
@@ -39,13 +40,18 @@ func setup(workbench, editor: PCGBuildingPlanEditor):
 	_add(top,"恢复标准层",_reset)
 	var row := HBoxContainer.new()
 	add_child(row)
-	for field in ["stairs","halls","walls"]:
-		var label: String = {"stairs":"上行梯","halls":"通道","walls":"隔墙"}[field]
+	for field in ["stairs","halls","walls","room"]:
+		var label: String = {"stairs":"上行梯","halls":"通道","walls":"隔墙","room":"房间"}[field]
 		modes[field] = _add(row,label,_mode.bind(field))
 		modes[field].toggle_mode = true
 	clear_button = _add(row,"清除此类",_clear)
 	add_child(wall_tools)
+	add_child(rooms)
+	rooms.proposed.connect(_commit)
+	rooms.picked.connect(func(): _mode(mode))
+	rooms.feedback.connect(func(msg): _message(msg,true))
 	wall_tools.changed.connect(func():
+		rooms.cancel()
 		if visible:
 			_mode(mode)
 			view.queue_redraw())
@@ -96,6 +102,7 @@ func enter():
 	host.tool_scroll.hide()
 	host.plan_hint.hide()
 	wall_tools.choose("draw")
+	rooms.reset()
 	show()
 	level = 0
 	mode = "stairs"
@@ -137,6 +144,7 @@ func leave():
 	if not visible:
 		return
 	_restore()
+	rooms.reset()
 	dragging = false
 	hide()
 	view.floor_tools = null
@@ -163,6 +171,7 @@ func select_level(index: int):
 func refresh():
 	if not visible:
 		return
+	var previous := section
 	section = host._route_target()
 	if not section or not host.building_nodes.has(host.selected_id) or host.selected_ids.size()!=1:
 		leave()
@@ -174,6 +183,8 @@ func refresh():
 		return
 	level = mini(level,section.floors-1)
 	layout = solved.levels[level]
+	var refocus := previous==null or previous.id!=section.id or rooms.level!=level
+	rooms.bind_target(section,layout,level,view,view.world_to_screen)
 	selector.clear()
 	for i in section.floors:
 		selector.add_item("%dF%s" % [i+1,"  •" if section.interior_design.get("levels",{}).has(str(i)) else ""])
@@ -183,8 +194,9 @@ func refresh():
 	_mode("halls" if modes.stairs.disabled and mode=="stairs" else mode)
 	var bounds := FootprintGeometryOps.polygon_bounds(section.normalized_polygon())
 	var y := section.ground_elevation + level*section.floor_height
-	host.camera_target = Vector3(bounds.get_center().x,y+.4,bounds.get_center().y)
-	host._update_camera()
+	if refocus:
+		host.camera_target = Vector3(bounds.get_center().x,y+.4,bounds.get_center().y)
+		host._update_camera()
 	_restore()
 	for id in host.building_nodes:
 		var node: Node3D = host.building_nodes[id]
@@ -233,19 +245,23 @@ func _message(value: String,warning := false):
 	hint.add_theme_color_override("font_color",Color("ffb27b" if warning else "96d6ce"))
 
 func _mode(value: String):
+	if mode!=value: rooms.cancel()
 	mode = value
+	rooms.visible = mode=="room"
 	dragging = false
 	for key in modes:
 		modes[key].set_pressed_no_signal(key==mode)
 	wall_tools.visible = mode=="walls"
-	clear_button.text = {"stairs":"自动梯","halls":"清空通道","walls":"清空隔墙"}[mode]
-	clear_button.visible = mode!="walls" or wall_tools.action=="draw"
+	clear_button.text = {"stairs":"自动梯","halls":"清空通道","walls":"清空隔墙","room":"新建"}[mode]
+	clear_button.visible = mode!="room" and (mode!="walls" or wall_tools.action=="draw")
 	var use: String = section.interior_design.use
 	var label: String = {"stairs":"梯宽 %.2f m · 直跑最短 %.2f m" % [Routes.STAIR[use],.21*ceili(section.floor_height/Routes.MAX_RISE)],
-		"halls":"预留通道 %.2f m · 柱、墙、楼梯避让" % Routes.AISLE[use],"walls":wall_tools.HINTS[wall_tools.action]}[mode]
+		"halls":"预留通道 %.2f m · 柱、墙、楼梯避让" % Routes.AISLE[use],"room":"默认本层 · 点选房间后拖边移墙","walls":wall_tools.HINTS[wall_tools.action]}[mode]
 	var tip := "青色虚线为空洞，橙色实线为门扇。" if mode=="walls" else "紫色为下层梯洞，拖线只改本层。"
 	if mode=="halls":
-		tip = "靠墙自动对齐 · ⌘/Ctrl+Z 撤销"
+		tip = "蓝色仅标预留净宽，其他空地也可走"
+	elif mode=="room":
+		tip = "R 转向 · 拖圆点移门 · 自动朝向通道"
 	_message(label+"\n"+(layout.warning if layout.warning!="" else tip),layout.warning!="")
 
 func _use(index: int):
@@ -265,22 +281,26 @@ func _clear():
 
 func _commit(spec: Dictionary):
 	var candidate := section.duplicate(true) as PCGBuildingFootprint
+	candidate.attic_ports = section.attic_ports
 	candidate.interior_design = spec
 	var solved := Routes.solve(candidate)
 	if solved.error!="":
 		program.select(Routes.USES.keys().find(section.interior_design.use))
 		_message(solved.error,true)
 		return
-	var previous := Routes.solve(section)
-	for i in section.floors-1:
-		if not previous.levels[i].stair.is_empty() and solved.levels[i].stair.is_empty():
-			_message("%dF 原有楼梯将被阻断，请调整位置" % [i+1],true)
-			program.select(Routes.USES.keys().find(section.interior_design.use))
-			return
+	var lost := Routes.lost_stair(Routes.solve(section),solved)
+	if lost!="":
+		_message(lost,true)
+		program.select(Routes.USES.keys().find(section.interior_design.use))
+		return
 	if spec!=section.interior_design:
 		host._submit_routes(section.id,spec)
 
 func handle(event: InputEvent) -> bool:
+	if mode=="walls" and wall_tools.action=="slide" and event is InputEventMouse:
+		return rooms.drag_wall(event,view.screen_to_world(event.position),view._pixels_per_meter())
+	if mode=="room" and event is InputEventMouse:
+		return rooms.handle(event,view.screen_to_world(event.position),view._pixels_per_meter())
 	if event is InputEventMouseMotion and dragging:
 		end = view.screen_to_world(event.position)
 		if mode!="halls":
@@ -331,7 +351,11 @@ func paint():
 		path.append(path[0])
 		view.draw_polyline(path,Color("c8dfe3"),1.2,true)
 	Editor.paint_routes(view,layout,view.world_to_screen,section.floor_height)
-	if dragging and mode=="walls":
+	if mode=="room":
+		rooms.paint()
+	elif mode=="walls" and wall_tools.action=="slide":
+		rooms.paint_slide()
+	elif dragging and mode=="walls":
 		Editor.paint_wall_preview(view,section,start,end,view.world_to_screen)
 	elif dragging and mode=="halls":
 		Editor.paint_hall_preview(view,section,start,end,view.world_to_screen,.25)

@@ -1,6 +1,7 @@
 extends RefCounted
 
 const Routes = preload("res://scripts/building/interior_routes.gd")
+const Access = preload("res://scripts/building/room_access.gd")
 const LIBRARY = "user://interior-templates"
 const FORMAT = "pcg-interior/1"
 
@@ -115,14 +116,14 @@ static func _piece(wall: Dictionary,a: Vector2,b: Vector2,local: Transform2D) ->
 	return coords if doors.is_empty() else {"line":coords,"doors":doors}
 
 # Search in footprint coordinates, so the same plan also fits a rotated map.
-static func _place(poly: PackedVector2Array,size: Vector2,turn: int,pin: Variant) -> Dictionary:
+static func _placements(poly: PackedVector2Array,size: Vector2,turn: int,pin: Variant) -> Array:
 	var bounds := FootprintGeometryOps.polygon_bounds(poly)
 	var angle := turn*PI*.5
 	var box := _rect(size)
 	var rotation := Transform2D(angle,Vector2.ZERO)
 	var extent := FootprintGeometryOps.polygon_bounds(rotation*box).size
 	if extent.x>bounds.size.x+.001 or extent.y>bounds.size.y+.001:
-		return {}
+		return []
 	var candidates := [bounds.get_center()]
 	if pin!=null:
 		candidates = [pin]
@@ -135,14 +136,13 @@ static func _place(poly: PackedVector2Array,size: Vector2,turn: int,pin: Variant
 			for j in 13:
 				candidates.append(bounds.position+extent*.5+space*Vector2(i,j)/12.)
 		candidates.sort_custom(func(a,b): return a.distance_squared_to(bounds.get_center())<b.distance_squared_to(bounds.get_center()))
+	var origins := {}
 	for p in candidates:
-		var tf := Transform2D(angle,(p-rotation*size*.5).snapped(Vector2.ONE*.001))
-		var core := tf*box
-		if Geometry2D.clip_polygons(core,poly).is_empty():
-			return {"tf":tf,"core":core,"turn":turn}
-	return {}
+		var origin:Vector2 = (p-rotation*size*.5).snapped(Vector2.ONE*.001)
+		origins[origin] = true
+	return origins.keys()
 
-static func fit(data: Dictionary,f: PCGBuildingFootprint,level := -1,repeat := true,turn := -1,pin: Variant = null) -> Dictionary:
+static func fit(data: Dictionary,f: PCGBuildingFootprint,level := -1,repeat := true,turn := -1,pin: Variant = null,omit_blind := true) -> Dictionary:
 	var error := validate(data)
 	if error!="":
 		return {"error":error}
@@ -152,48 +152,122 @@ static func fit(data: Dictionary,f: PCGBuildingFootprint,level := -1,repeat := t
 	var poly := frame.affine_inverse()*f.normalized_polygon()
 	var source := module(data)
 	var size := size_of(data)
-	var placement := {}
-	for angle in [0,1] if turn<0 else [turn]:
-		placement = _place(poly,size,angle,pin)
-		if not placement.is_empty():
-			break
-	if placement.is_empty():
-		return {"error":"此处放不下完整核心 %.2f × %.2f m，请换位置、旋转或选小模板" % [size.x,size.y]}
-	var tf: Transform2D = placement.tf
 	var core := Routes.solve(source)
+	var preview := f.duplicate(true) as PCGBuildingFootprint
+	preview.attic_ports = f.attic_ports
+	var reason := ""
+	for angle in [0,1] if turn<0 else [turn]:
+		for origin in _placements(poly,size,angle,pin):
+			var tf := Transform2D(angle*PI*.5,origin)
+			var box := tf*_rect(size)
+			if not Geometry2D.clip_polygons(box,poly).is_empty():
+				continue
+			var result := _fit_at(f,preview,level,tf,core,source.interior_design.use)
+			if result.error!="":
+				if reason=="": reason = result.error
+				continue
+			var layout:Dictionary = result.layout
+			var stats := {"copies":0,"cut":0,"omitted":0,"limit":false,"skipped":0,"kept":result.kept}
+			var solved:Dictionary = result.solved
+			var groups := []
+			if repeat:
+				var width:float = Routes.AISLE[preview.interior_design.use]
+				_tile(tf.affine_inverse()*poly,size,tf,core,layout,width,stats,preview,solved,groups)
+				_join_halls(preview,layout.halls,width,solved)
+				solved = Routes.solve(preview)
+			var audit := Access.report(preview,solved,level)
+			stats.removed = 0
+			if repeat and omit_blind and audit.missing>0:
+				var cleaned := _omit_blind(preview,solved,layout,level,groups,audit,stats)
+				solved = cleaned.solved
+				audit = cleaned.audit
+				stats.removed = cleaned.removed
+			return {"error":"","access":audit,"spec":preview.interior_design,"core":frame*box,"turn":angle,"stats":stats,
+				"display":solved if audit.level<0 else solved.levels[audit.level],
+				"plan":solved if level<0 else solved.levels[level],"warning":solved.warning}
+	if reason!="":
+		return {"error":reason+"，请移动核心或调整模板"}
+	return {"error":"此处放不下完整核心 %.2f × %.2f m，请换位置、旋转或选小模板" % [size.x,size.y]}
+
+# A clipped cell may have lost its only door. Try omitting a solid divider
+# from the copies only. Never cut into a core wall, a door or a protected stair.
+static func _omit_blind(f:PCGBuildingFootprint,solved:Dictionary,layout:Dictionary,level:int,groups:Array,audit:Dictionary,stats:Dictionary) -> Dictionary:
+	var removed := 0
+	groups.reverse()
+	for group in groups:
+		if audit.missing==0: break
+		var solids := []
+		for i in range(group.end-1,group.start-1,-1):
+			if layout.walls[i] is Array: solids.append(i)
+		if solids.is_empty(): continue
+		# First drop a whole remnant if it has no openings. Otherwise test
+		# individual solid dividers, retaining the usable adjacent rooms.
+		var trials := []
+		if solids.size()==group.end-group.start and solids.size()>1:
+			trials.append(Vector2i(group.start,group.end))
+		for i in solids: trials.append(Vector2i(i,i+1))
+		var omitted := 0
+		for span in trials:
+			if audit.missing==0: break
+			var saved:Array = layout.walls.slice(span.x,span.y)
+			for j in saved.size(): layout.walls.remove_at(span.x)
+			var trial := Routes.solve(f)
+			if _retains_stairs(solved,trial):
+				var check := Access.report(f,trial,level)
+				if check.missing<audit.missing and check.ok>=audit.ok and check.issues<audit.issues \
+						and check.blocked<=audit.blocked and check.away<=audit.away:
+					omitted += saved.size()
+					solved = trial
+					audit = check
+					if saved.size()>1: break
+					continue
+			for j in saved.size(): layout.walls.insert(span.x+j,saved[j])
+		if omitted==group.end-group.start and not group.has_halls: stats.copies -= 1
+		removed += omitted
+	return {"solved":solved,"audit":audit,"removed":removed}
+
+# A candidate has to fit the entire vertical stack, including the incoming
+# opening on the level *above* the one being replaced.
+static func _fit_at(f: PCGBuildingFootprint,preview: PCGBuildingFootprint,level: int,tf: Transform2D,core: Dictionary,use: String) -> Dictionary:
 	var design := f.interior_design.duplicate(true)
 	var layout := {"walls":[],"stairs":[],"halls":[]}
 	if level<0:
-		design.use = data.layout.use
+		design.use = use
 		design.merge(layout,true)
 	else:
 		if not design.has("levels"):
 			design.levels = {}
 		design.levels[str(level)] = layout
-	if not core.stair.is_empty() and level!=f.floors-1:
+	var stairs:Array = Routes.effective(f.interior_design,level).stairs
+	var up := level!=f.floors-1 or Routes.Roof.attic(f)
+	var kept := up and not stairs.is_empty()
+	if kept:
+		layout.stairs.append_array(stairs)
+	elif up and not core.stair.is_empty():
 		layout.stairs.append_array(_mm(tf*core.stair.a,tf*core.stair.b))
 	for hall in core.halls:
 		layout.halls.append(_mm(tf*hall.a,tf*hall.b))
 	for wall in core.walls:
 		layout.walls.append(_piece(wall,wall.a,wall.b,tf))
-	var preview := f.duplicate(true) as PCGBuildingFootprint
 	preview.interior_design = design
 	var solved := Routes.solve(preview)
-	if solved.error!="":
-		return {"error":solved.error}
-	var stats := {"copies":0,"cut":0,"omitted":0,"limit":false}
-	if repeat:
-		_tile(tf.affine_inverse()*poly,size,tf,core,layout,Routes.AISLE[design.use],stats)
-		_join_halls(preview,layout.halls,Routes.AISLE[design.use])
-		solved = Routes.solve(preview)
-	if solved.error!="":
-		return {"error":solved.error+"，可关闭外围复制再试"}
-	return {"error":"","spec":design,"core":frame*placement.core,"turn":placement.turn,"stats":stats,
-		"plan":solved if level<0 else solved.levels[level],"warning":solved.warning}
+	if solved.error!="" or solved.warning!="":
+		return {"error":solved.error+solved.warning}
+	return {"error":"","layout":layout,"kept":kept,"solved":solved}
+
+# Peripheral copies may not relocate even an automatic flight chosen for the core.
+static func _retains_stairs(before: Dictionary,after: Dictionary) -> bool:
+	if after.error!="" or after.warning!="": return false
+	for i in before.levels.size():
+		var a:Dictionary = before.levels[i].stair
+		var b:Dictionary = after.levels[i].stair
+		if not a.is_empty() and (b.is_empty() or a.a!=b.a or a.b!=b.b or a.width!=b.width):
+			return false
+	return true
 
 # Connect aligned strips across a module seam only if the *whole* corridor
 # still fits, including recesses and any floor-specific overrides.
-static func _join_halls(f: PCGBuildingFootprint,halls: Array,width: float):
+static func _join_halls(f: PCGBuildingFootprint,halls: Array,width: float,baseline: Dictionary):
 	var i := 0
 	while i<halls.size():
 		var joined := false
@@ -210,7 +284,7 @@ static func _join_halls(f: PCGBuildingFootprint,halls: Array,width: float):
 			var prior: Array = halls[i]
 			var removed: Array = halls.pop_at(j)
 			halls[i] = Routes.encode(f,points[0],points[3])
-			if Routes.solve(f).error=="":
+			if _retains_stairs(baseline,Routes.solve(f)):
 				joined = true
 				break
 			halls[i] = prior
@@ -220,7 +294,7 @@ static func _join_halls(f: PCGBuildingFootprint,halls: Array,width: float):
 
 # Split a stroke into all its connected fragments, including concave notches.
 # The final solver clips full wall thickness and rejects obstructed landings.
-static func _tile(poly: PackedVector2Array,size: Vector2,tf: Transform2D,core: Dictionary,layout: Dictionary,width: float,stats: Dictionary):
+static func _tile(poly: PackedVector2Array,size: Vector2,tf: Transform2D,core: Dictionary,layout: Dictionary,width: float,stats: Dictionary,preview: PCGBuildingFootprint,baseline: Dictionary,groups:Array):
 	var bounds := FootprintGeometryOps.polygon_bounds(poly)
 	var rooms := FootprintGeometryOps.wall_rooms(poly,Routes.INSET)
 	var aisles := Geometry2D.offset_polygon(poly,-Routes.INSET-Routes.ROUTE_CLEARANCE-width*.5-.002,Geometry2D.JOIN_MITER)
@@ -274,4 +348,11 @@ static func _tile(poly: PackedVector2Array,size: Vector2,tf: Transform2D,core: D
 							layout.halls.append(_mm(tf*p,tf*q))
 						added = true
 		if added:
+			if not _retains_stairs(baseline,Routes.solve(preview)):
+				layout.walls.resize(before_w)
+				layout.halls.resize(before_h)
+				stats.merge(previous,true)
+				stats.skipped += 1
+				continue
+			groups.append({"start":before_w,"end":layout.walls.size(),"has_halls":layout.halls.size()>before_h})
 			stats.copies += 1

@@ -172,8 +172,17 @@ func _build_single(footprint: PCGBuildingFootprint, master_seed: String,
 	var wall_material: Material = preload("res://addons/pcg_shared/pcg_material_access.gd").library().solid(
 		footprint.wall_material_id, footprint.wall_color, 0.88, 0.0, &"preserve", 1.0
 	)
+	const Mount = preload("res://scripts/building/facade_mount.gd")
 	var passage_openings := _facade_openings(footprint, polygon, height, connectors, terrain)
 	passage_openings.append_array(shared_ports)
+	var manual := []
+	for item in footprint.mounts:
+		var opening := Mount.hole(item)
+		for port in passage_openings:
+			if Mount.conflict(opening,port):
+				root.free()
+				return {"root":null,"errors":PackedStringArray(["手动门窗与廊桥或分区通道冲突"])}
+		manual.append(opening)
 	for port in shared_ports:
 		if port.get("overlap",false):
 			continue
@@ -314,7 +323,7 @@ func _build_single(footprint: PCGBuildingFootprint, master_seed: String,
 			diagnostics["rejected"] += 1
 	# Keep original slot identities across fusion/separation. Suppress only
 	# decorations crossing a newly opened interior passage, without rerolling.
-	for port in shared_ports:
+	for port in shared_ports+manual:
 		if not port.get("overlap",false):
 			continue
 		var edge: int = port.edge_index
@@ -331,6 +340,25 @@ func _build_single(footprint: PCGBuildingFootprint, master_seed: String,
 			var hole := placed_openings[i]
 			if hole.edge_index==edge and hole.s1>port.s0 and hole.s0<port.s1 and hole.y1>port.y0 and hole.y0<port.y1:
 				placed_openings.remove_at(i)
+	for i in footprint.mounts.size():
+		var m:Dictionary = footprint.mounts[i]
+		var definition := catalog.get_definition(m.kind)
+		if not definition:
+			root.free()
+			return {"root":null,"errors":PackedStringArray(["找不到门窗组件"])}
+		var size := Vector3(m.width*.001,m.height*.001,definition.size.z)
+		var tf := Mount.transform_for(polygon,m)
+		count += _add_component(components,definition,tf,size/definition.size,footprint.id)
+		var node := components.get_child(-1) as MeshInstance3D
+		if m.kind=="hangar_door_basic":
+			node.transform = tf
+			node.mesh = MeshFactory.hangar(size,m.opened)
+			if not m.opened:
+				node.set_surface_override_material(2,preload("res://addons/pcg_shared/pcg_material_access.gd").library().solid(&"building/hangar/mark",Color("ffad44"),.62))
+		node.set_meta("mount_index",i)
+		node.set_meta("mounted_size",size)
+		node.create_trimesh_collision()
+		placed_openings.append(manual[i])
 	var body_openings := passage_openings.duplicate()
 	for opening in placed_openings:
 		if bool(opening.get("open", false)):

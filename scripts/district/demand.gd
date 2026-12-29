@@ -53,7 +53,7 @@ static func collect(built: Dictionary, catalog: PCGBuildingComponentCatalog, anc
 			Role.CORNER_POST: category = "support"
 		var title := def.display_name + (" · 开启" if mesh.has_meta("window_open") else "")
 		out.append(_slot("%s:%s:%s" % [root.get_meta("footprint_id"),key,anchor],
-			key,title,def.size*mesh.scale.abs(),category))
+			key,title,mesh.get_meta("mounted_size",def.size*mesh.scale.abs()),category))
 		if mesh.has_meta("slot_id") and def.role in [Role.AWNING,Role.WINDOW_DRYING_ROD]:
 			anchors[out.back().id] = mesh
 	_collect_stairs(root,out)
