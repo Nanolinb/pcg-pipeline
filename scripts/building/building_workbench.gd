@@ -15,6 +15,7 @@ const Attach = preload("res://scripts/building/wall_attach.gd")
 const AttachGizmos = preload("res://scripts/building/wall_attach_gizmos.gd")
 const RoadController = preload("res://scripts/building/road_controller.gd")
 const RoadGenerator = preload("res://scripts/building/road_generator.gd")
+const RoadGizmos = preload("res://scripts/building/road_gizmos.gd")
 
 class FitIconButton extends Button:
 	func _draw() -> void:
@@ -43,6 +44,14 @@ var ground_road_tools: VBoxContainer
 var road_root: Node3D
 var road_list := OptionButton.new()
 var road_width_spin: SpinBox
+var road_kind_option := OptionButton.new()
+var road_height_spin: SpinBox
+var road_node_height_spin: SpinBox
+var road_gizmos: Node3D
+var _road_drag: Dictionary = {}
+var _road_draft_heights: Array = []
+var _road_selected_node := -1
+var _road_ui_updating := false
 var road_policy := OptionButton.new()
 var road_status: Label
 var road_drawing := false
@@ -187,6 +196,9 @@ func _ready() -> void:
 	attachment_gizmos = AttachGizmos.new()
 	attachment_gizmos.camera = camera
 	add_child(attachment_gizmos)
+	road_gizmos = RoadGizmos.new()
+	road_gizmos.camera = camera
+	add_child(road_gizmos)
 	_sync_plan()
 	if not plan.footprints.is_empty():
 		var first := plan.get_footprint(initial_selection) if initial_selection != "" else null
@@ -402,13 +414,23 @@ func _build_ui() -> void:
 	_button(roof_group,"内院  ·  拆为楼翼 / 重组整栋",func(): preload("res://scripts/map_import/courtyard.gd").toggle(self))
 	_button(roof_group,"整栋 / 分翼编辑",func(): preload("res://scripts/map_import/courtyard.gd").edit(self))
 	ground_road_tools = _tool_group(left,"地面道路与场地",false)
-	_button(ground_road_tools,"绘制地面道路",_begin_road_drawing)
+	_button(ground_road_tools,"绘制道路（顶视 / 主视）",_begin_road_drawing)
 	_button(ground_road_tools,"完成道路并预览",_finish_road_drawing)
 	road_list.item_selected.connect(_on_road_selected)
 	ground_road_tools.add_child(road_list)
+	for pair in [["地面道路","ground"],["服务道路","service"],["步行道路","pedestrian"],["高架道路","elevated"]]:
+		road_kind_option.add_item(pair[0])
+		road_kind_option.set_item_metadata(road_kind_option.item_count-1,pair[1])
+	road_kind_option.item_selected.connect(_on_road_kind_changed)
+	ground_road_tools.add_child(road_kind_option)
 	road_width_spin = _spin_row(ground_road_tools,"道路宽度（米）",2.,32.,.5)
 	road_width_spin.value = 6.
 	road_width_spin.value_changed.connect(_on_road_width_changed)
+	road_height_spin = _spin_row(ground_road_tools,"新节点标高（米）",-20.,200.,.1)
+	road_height_spin.value = 0.
+	road_node_height_spin = _spin_row(ground_road_tools,"选中节点标高（米）",-20.,200.,.1)
+	road_node_height_spin.value_changed.connect(_on_road_node_height_changed)
+	_button(ground_road_tools,"删除选中道路节点",_delete_road_node)
 	for pair in [["保护已有建筑","protect"],["相交建筑退让","retreat"],["重排可移动建筑","replan"]]:
 		road_policy.add_item(pair[0])
 		road_policy.set_item_metadata(road_policy.item_count-1,pair[1])
@@ -420,7 +442,7 @@ func _build_ui() -> void:
 	road_status = Label.new()
 	road_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	road_status.add_theme_color_override("font_color",Color("9fc4ce"))
-	road_status.text = "逐点在顶视图绘制，双击或右键完成。"
+	road_status.text = "顶视或主视逐点绘制；主视按新节点标高落点，双击或右键完成。"
 	ground_road_tools.add_child(road_status)
 	var bridge := _tool_group(left,"廊桥编辑",false)
 	bridge_heading = bridge.get_meta("heading")
@@ -2194,64 +2216,100 @@ func _polygon_bounds(polygon: PackedVector2Array) -> Rect2:
 	return FootprintGeometryOps.polygon_bounds(polygon)
 
 func _plan_bounds() -> Rect2:
-	return FootprintGeometryOps.plan_bounds(_plan_polygons())
+	var polygons := _plan_polygons()
+	var bounds := FootprintGeometryOps.plan_bounds(polygons)
+	var has_bounds := not polygons.is_empty()
+	for road in plan.ground_roads:
+		for point in road.points:
+			if not has_bounds:
+				bounds = Rect2(point,Vector2.ZERO)
+				has_bounds = true
+			else:
+				bounds = bounds.expand(point)
+	return bounds
 
-func _sync_roads() -> void:
+func _show_roads(roads: Array) -> void:
 	if road_root==null:
 		return
 	for child in road_root.get_children():
 		road_root.remove_child(child)
 		child.free()
-	var generated := RoadGenerator.build(plan.ground_roads)
+	var generated := RoadGenerator.build(roads,plan)
 	for child in generated.get_children():
 		generated.remove_child(child)
 		road_root.add_child(child)
 	generated.free()
+
+func _sync_roads() -> void:
+	if road_root==null:
+		return
+	_show_roads(plan.ground_roads)
 	_road_syncing = true
 	road_list.clear()
 	road_list.add_item("选择已有道路")
 	for road in plan.ground_roads:
-		road_list.add_item("%s · %.1fm" % [road.id,road.width])
+		road_list.add_item("%s · %s · %.1fm" % [road.id,road.kind,road.width])
 	if road_candidate!=null:
 		for index in plan.ground_roads.size():
 			if plan.ground_roads[index].id==road_candidate.id:
 				road_list.select(index+1)
 	road_list.set_block_signals(false)
 	_road_syncing = false
+	if road_candidate==null and road_gizmos!=null:
+		road_gizmos.rebuild(null)
 
 func _begin_road_drawing() -> void:
 	_set_editor_mode(PCGBuildingPlanEditor.InteractionMode.FOOTPRINT,"")
 	road_drawing = true
 	road_candidate = null
 	road_preview_result.clear()
+	_road_draft_heights.clear()
+	_road_selected_node = -1
+	_road_drag.clear()
 	plan_editor.road_draft = PackedVector2Array()
 	plan_editor.road_preview = null
 	plan_editor.road_preview_outlines = []
 	plan_editor.queue_redraw()
-	road_status.text = "在顶视图逐点绘制；双击或右键完成，Esc 取消。"
+	if road_gizmos!=null: road_gizmos.rebuild(null)
+	road_status.text = "在顶视或主视逐点绘制；主视按新节点标高落点，双击或右键完成，Esc 取消。"
 
 func _road_input(event: InputEvent) -> bool:
-	if event is InputEventKey and event.pressed and not event.echo and event.keycode==KEY_ESCAPE and road_drawing:
-		road_drawing = false
-		plan_editor.road_draft = PackedVector2Array()
-		plan_editor.queue_redraw()
-		road_status.text = "已取消道路绘制。"
-		return true
+	if event is InputEventKey and event.pressed and not event.echo and event.keycode==KEY_ESCAPE:
+		if road_drawing or road_candidate!=null:
+			_clear_road_preview()
+			road_status.text = "已取消道路绘制或预览，恢复已保存方案。"
+			return true
 	if not road_drawing or not event is InputEventMouseButton or not event.pressed:
 		return false
-	if not plan_editor.get_global_rect().has_point(event.position):
+	var in_plan := plan_editor.get_global_rect().has_point(event.position)
+	if not in_plan and _over_ui(event.position):
 		return false
 	if event.button_index==MOUSE_BUTTON_RIGHT or event.button_index==MOUSE_BUTTON_LEFT and event.double_click:
 		_finish_road_drawing()
 		return true
-	if event.button_index==MOUSE_BUTTON_LEFT:
+	if event.button_index!=MOUSE_BUTTON_LEFT:
+		return false
+	if in_plan:
 		var point := plan_editor.screen_to_world(event.position-plan_editor.global_position)
-		if plan_editor.road_draft.is_empty() or point.distance_to(plan_editor.road_draft[-1])>=.5:
-			plan_editor.road_draft.append(point)
-			plan_editor.queue_redraw()
-			road_status.text = "已绘制 %d 个节点；双击或右键完成。" % plan_editor.road_draft.size()
+		_append_road_draft_point(point,road_height_spin.value)
 		return true
-	return false
+	var height := float(road_height_spin.value)
+	var origin := camera.project_ray_origin(event.position)
+	var direction := camera.project_ray_normal(event.position)
+	var hit: Variant = Plane(Vector3.UP,height).intersects_ray(origin,direction)
+	if hit!=null:
+		_append_road_draft_point(Vector2(hit.x,hit.z),height)
+	else:
+		road_status.text = "当前视线无法落到指定标高平面，请调整相机。"
+	return true
+
+func _append_road_draft_point(point: Vector2,height: float) -> void:
+	if not plan_editor.road_draft.is_empty() and point.distance_to(plan_editor.road_draft[-1])<.5:
+		return
+	plan_editor.road_draft.append(point)
+	_road_draft_heights.append(height)
+	plan_editor.queue_redraw()
+	road_status.text = "已绘制 %d 个节点 · 最后标高 %.1fm；双击或右键完成。" % [plan_editor.road_draft.size(),height]
 
 func _finish_road_drawing() -> void:
 	if not road_drawing and road_candidate!=null:
@@ -2267,16 +2325,26 @@ func _finish_road_drawing() -> void:
 		index += 1
 	road_candidate.id = StringName("road_%d" % index)
 	road_candidate.points = plan_editor.road_draft.duplicate()
+	road_candidate.heights = PackedFloat32Array(_road_draft_heights)
 	road_candidate.width = road_width_spin.value
+	road_candidate.kind = road_kind_option.get_item_metadata(maxi(0,road_kind_option.selected))
+	road_candidate.elevation = road_height_spin.value
 	road_drawing = false
 	plan_editor.road_draft = PackedVector2Array()
+	_road_draft_heights.clear()
 	_preview_road()
 
 func _on_road_selected(index: int) -> void:
 	if _road_syncing or index<=0 or index>plan.ground_roads.size():
 		return
 	road_candidate = plan.ground_roads[index-1].duplicate(true)
+	_road_selected_node = -1
 	road_width_spin.set_value_no_signal(road_candidate.width)
+	road_height_spin.set_value_no_signal(road_candidate.elevation)
+	for option in road_kind_option.item_count:
+		if road_kind_option.get_item_metadata(option)==road_candidate.kind:
+			road_kind_option.select(option)
+			break
 	_preview_road()
 
 func _on_road_width_changed(value: float) -> void:
@@ -2284,23 +2352,69 @@ func _on_road_width_changed(value: float) -> void:
 		road_candidate.width = value
 		_preview_road()
 
+func _on_road_kind_changed(index: int) -> void:
+	var kind: String = road_kind_option.get_item_metadata(index)
+	if kind=="elevated" and road_height_spin.value<1.:
+		road_height_spin.value = 6.
+	if road_candidate!=null:
+		road_candidate.kind = kind
+		road_candidate.ensure_heights()
+		if kind=="elevated":
+			var needs_height := true
+			for height in road_candidate.heights:
+				if height>=1.: needs_height = false
+			if needs_height:
+				for node in road_candidate.heights.size(): road_candidate.heights[node] = road_height_spin.value
+		_preview_road()
+
+func _on_road_node_height_changed(value: float) -> void:
+	if _road_ui_updating or road_candidate==null or _road_selected_node<0:
+		return
+	road_candidate.set_point_height(_road_selected_node,value)
+	_preview_road()
+
+func _delete_road_node() -> void:
+	if road_candidate==null or _road_selected_node<0 or road_candidate.points.size()<=2:
+		road_status.text = "道路至少保留两个节点。"
+		return
+	road_candidate.ensure_heights()
+	road_candidate.points.remove_at(_road_selected_node)
+	road_candidate.heights.remove_at(_road_selected_node)
+	_road_selected_node = -1
+	_preview_road()
+
 func _preview_road() -> void:
 	if road_candidate==null:
 		road_status.text = "请先绘制或选择一条道路。"
 		return
-	var policy: String = road_policy.get_item_metadata(maxi(0,road_policy.selected))
-	road_preview_result = RoadController.apply(plan,road_candidate,policy)
+	var problems := road_candidate.validation_errors()
+	if not problems.is_empty():
+		road_preview_result = {"ok":false,"conflicts":[{"building":"道路","reason":problems[0]}],"moved":[]}
+	else:
+		var policy: String = road_policy.get_item_metadata(maxi(0,road_policy.selected))
+		road_preview_result = RoadController.apply(plan,road_candidate,policy)
 	var outlines := []
-	for id in road_preview_result.get("moved",[]):
-		outlines.append(road_preview_result.plan.get_footprint(id).normalized_polygon())
+	if road_preview_result.has("plan"):
+		for id in road_preview_result.get("moved",[]):
+			outlines.append(road_preview_result.plan.get_footprint(id).normalized_polygon())
+		_show_roads(road_preview_result.plan.ground_roads)
+	else:
+		_show_roads(plan.ground_roads+[road_candidate])
 	for editor in [plan_editor,detail_plan_editor]:
 		if editor!=null:
 			editor.road_preview = road_candidate
 			editor.road_preview_outlines = outlines
 			editor.queue_redraw()
+	if road_gizmos!=null:
+		road_gizmos.rebuild(road_candidate,true)
+		road_gizmos.selected_node = _road_selected_node
+	_road_ui_updating = true
+	if _road_selected_node>=0 and _road_selected_node<road_candidate.points.size():
+		road_node_height_spin.set_value_no_signal(road_candidate.point_height(_road_selected_node))
+	_road_ui_updating = false
 	var moved: Array = road_preview_result.get("moved",[])
 	var conflicts: Array = road_preview_result.get("conflicts",[])
-	road_status.text = "预览：%d 栋退让 / 重排，%d 项冲突。" % [moved.size(),conflicts.size()]
+	road_status.text = "预览：%d 节点 · %d 栋退让 / 重排 · %d 项冲突。" % [road_candidate.points.size(),moved.size(),conflicts.size()]
 	if not conflicts.is_empty():
 		road_status.text += "\n%s：%s" % [conflicts[0].building,conflicts[0].reason]
 	elif moved.is_empty():
@@ -2312,10 +2426,10 @@ func _apply_road() -> void:
 		return
 	_preview_road()
 	if not road_preview_result.get("ok",false):
-		status_label.text = "道路仍有冲突，未修改方案；请改线、调宽或更换策略。"
+		status_label.text = "道路仍有冲突，未修改方案；请改线、调宽、调整标高或更换策略。"
 		return
 	var next: PCGBuildingPlan = road_preview_result.plan
-	var label := "应用地面道路与建筑影响规则"
+	var label := "应用三维道路与建筑影响规则"
 	_clear_road_preview()
 	if _replace_plan(next,label):
 		road_status.text = "道路已保存到方案，可保存重开或撤销。"
@@ -2329,12 +2443,17 @@ func _delete_road() -> void:
 	var next := plan.duplicate(true) as PCGBuildingPlan
 	next.ground_roads.remove_at(index)
 	_clear_road_preview()
-	_replace_plan(next,"删除地面道路")
+	_replace_plan(next,"删除三维道路")
 
 func _clear_road_preview() -> void:
 	road_candidate = null
 	road_preview_result.clear()
 	road_drawing = false
+	_road_drag.clear()
+	_road_draft_heights.clear()
+	_road_selected_node = -1
+	if road_gizmos!=null: road_gizmos.rebuild(null)
+	_show_roads(plan.ground_roads)
 	for editor in [plan_editor,detail_plan_editor]:
 		if editor!=null:
 			editor.road_preview = null
@@ -2557,6 +2676,15 @@ func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventMouseButton:
 		if event.button_index == MOUSE_BUTTON_LEFT:
 			if event.pressed:
+				if not _over_ui(event.position) and road_candidate!=null and not road_drawing and road_gizmos!=null:
+					var road_hit: Dictionary = road_gizmos.pick(event.position)
+					if not road_hit.is_empty():
+						_road_drag = road_hit
+						_road_selected_node = road_hit.index
+						road_gizmos.selected_node = _road_selected_node
+						road_node_height_spin.set_value_no_signal(road_candidate.point_height(_road_selected_node))
+						get_viewport().set_input_as_handled()
+						return
 				if not _over_ui(event.position) and not attachment_place_component.is_empty():
 					_place_attachment(event.position)
 					get_viewport().set_input_as_handled()
@@ -2589,6 +2717,9 @@ func _unhandled_input(event: InputEvent) -> void:
 						status_label.text = "已选中 %s 的贝塞尔手柄：上下拖动调垂直弯曲，水平移动不影响。" % hit["bridge_id"]
 						get_viewport().set_input_as_handled()
 			else:
+				if not _road_drag.is_empty():
+					_road_drag.clear()
+					get_viewport().set_input_as_handled()
 				if not _attachment_drag.is_empty():
 					_attachment_drag.clear()
 					_register_plan_action("拖动墙面附着",_attachment_drag_before,_plan_snapshot())
@@ -2605,6 +2736,16 @@ func _unhandled_input(event: InputEvent) -> void:
 		elif event.button_index == MOUSE_BUTTON_WHEEL_DOWN and event.pressed:
 			camera_distance = minf(maxf(500.0,camera.far*.6), camera_distance * 1.1)
 			_update_camera()
+	elif event is InputEventMouseMotion and not _road_drag.is_empty():
+		if road_candidate!=null:
+			var values: Dictionary = road_gizmos.drag_value(_road_drag,event.position)
+			if values.has("position"):
+				road_candidate.set_point_position(_road_drag.index,values.position)
+			if values.has("height"):
+				road_candidate.set_point_height(_road_drag.index,values.height)
+				road_node_height_spin.set_value_no_signal(values.height)
+			if not values.is_empty(): _preview_road()
+		get_viewport().set_input_as_handled()
 	elif event is InputEventMouseMotion and not _attachment_drag.is_empty():
 		var f = _attachment_footprint()
 		var item := Attach.find(f,selected_attachment_id) if f!=null else {}

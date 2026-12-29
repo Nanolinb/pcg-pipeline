@@ -14,10 +14,14 @@ static func apply(plan: PCGBuildingPlan,road: PCGGroundRoad,policy: String) -> D
 		stored = road.duplicate(true)
 		next.ground_roads.append(stored)
 	else:
+		var manual_edit := not stored.source.is_empty() and (stored.points!=road.points or stored.heights!=road.heights or stored.width!=road.width or stored.kind!=road.kind or stored.elevation!=road.elevation)
 		stored.points = road.points.duplicate()
+		stored.heights = road.heights.duplicate()
 		stored.width = road.width
 		stored.kind = road.kind
 		stored.elevation = road.elevation
+		stored.source = road.source.duplicate(true)
+		if manual_edit: stored.source["manual_edit"] = true
 	var conflicts := []
 	var moved := []
 	if policy not in ["protect","retreat","replan"]:
@@ -35,7 +39,7 @@ static func apply(plan: PCGBuildingPlan,road: PCGGroundRoad,policy: String) -> D
 		var placed := false
 		for delta in candidates:
 			var polygon := Transform2D(0.,delta)*footprint.normalized_polygon()
-			if _blocked(next,footprint,polygon) or intersects_polygon(polygon,stored):
+			if _blocked(next,footprint,polygon) or intersects_polygon(polygon,stored,footprint.ground_elevation+footprint.height()):
 				continue
 			_translate(footprint,delta)
 			moved.append(footprint.id)
@@ -54,13 +58,15 @@ static func protected_building(plan: PCGBuildingPlan,f: PCGBuildingFootprint) ->
 	return not entry.get("locks",[]).is_empty()
 
 static func intersects(f: PCGBuildingFootprint,road: PCGGroundRoad) -> bool:
-	return intersects_polygon(f.normalized_polygon(),road)
+	return intersects_polygon(f.normalized_polygon(),road,f.ground_elevation+f.height())
 
-static func intersects_polygon(polygon: PackedVector2Array,road: PCGGroundRoad) -> bool:
+static func intersects_polygon(polygon: PackedVector2Array,road: PCGGroundRoad,building_top := INF) -> bool:
 	if polygon.size()<3 or road.points.size()<2:
 		return false
 	var radius := road.width*.5+CLEARANCE
 	for index in road.points.size()-1:
+		if road.kind=="elevated" and minf(road.point_height(index),road.point_height(index+1))>building_top+CLEARANCE:
+			continue
 		var a := road.points[index]
 		var b := road.points[index+1]
 		if Geometry2D.is_point_in_polygon(a,polygon) or Geometry2D.is_point_in_polygon(b,polygon):

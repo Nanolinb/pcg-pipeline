@@ -31,19 +31,6 @@ func reset(data):
 	tool.select(0)
 	if not data is Dictionary or not data.get("blocks") is Array:
 		return
-	var lines = data.get("roads",[])
-	if lines is Array and (panel.src.local or not panel.src.origin.is_empty()):
-		for line in lines:
-			if not line is Array or line.size()<2: continue
-			var segment := PackedVector2Array()
-			for point in line:
-				if not panel.src.pair(point):
-					segment.clear()
-					break
-				segment.append(panel.src.project(point))
-			if segment.size()>1:
-				roads.append(segment)
-				panel.src.road_bands.append_array(Geometry2D.offset_polyline(segment,3.5,Geometry2D.JOIN_ROUND,Geometry2D.END_ROUND))
 	for ring in data.blocks:
 		if not ring is Array or ring.size()<3:
 			continue

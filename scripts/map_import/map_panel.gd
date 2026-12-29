@@ -1,6 +1,7 @@
 extends ConfirmationDialog
 const Source = preload("res://scripts/map_import/map_source.gd")
 const Doc = preload("res://scripts/building/plan_document.gd")
+const RoadImport = preload("res://scripts/map_import/road_import.gd")
 var photo := preload("res://scripts/map_import/map_image.gd").new()
 var region := preload("res://scripts/map_import/map_range.gd").new()
 var raw = {}
@@ -24,6 +25,8 @@ var pan := Vector2.ZERO
 var zoom := 1.
 var filename := Label.new()
 var overlay := Control.new()
+var road_candidates: Array = []
+var road_issues := PackedStringArray()
 
 func open(editor):
 	ui = editor
@@ -73,6 +76,9 @@ func open(editor):
 	button("试用六类屋顶示例",func():
 		import_mode.select(1)
 		load_data(JSON.parse_string(FileAccess.get_file_as_string("res://assets/map_samples/roofs.geojson")),"示例 · 六类屋面与阁楼"))
+	button("试用三维道路与高架示例",func():
+		import_mode.select(1)
+		load_data(JSON.parse_string(FileAccess.get_file_as_string("res://assets/map_samples/roads.geojson")),"示例 · 地面道路 / 高架 / 建筑"))
 	filename.text = "支持 WGS84 经纬度与本地米制样例"
 	filename.clip_text = true
 	sidebar.add_child(filename)
@@ -147,13 +153,19 @@ func load_data(data,tag:String,from_photo:=false):
 	raw = data
 	filename.text = tag
 	var issue := src.parse(data,ui.plan.map_data.get("origin",[]),tag)
+	var imported := RoadImport.read(data,src,tag)
+	road_candidates = imported.roads
+	road_issues = imported.issues
 	region.reset(data)
+	for road in road_candidates:
+		region.roads.append(road.points.duplicate())
+		src.road_bands.append_array(Geometry2D.offset_polyline(road.points,maxf(road.width*.5,1.),Geometry2D.JOIN_ROUND,Geometry2D.END_ROUND))
 	src.populate(ui.plan,sample.selected,policy.selected,false)
 	for row in src.rows:
 		if row.get("estimate",false): continue
 		row.label = str(row.props.get("name",row.key)).left(18)
 	fit()
-	if issue!="":
+	if issue!="" and not (issue=="未找到建筑多边形" and not road_candidates.is_empty()):
 		compact.hide()
 		result.clear()
 		notice.text = issue
@@ -175,6 +187,8 @@ func fit():
 		points.append_array(photo.transform*PackedVector2Array([Vector2.ZERO,dim,Vector2(dim.x,0),Vector2(0,dim.y)]))
 	for row in src.rows:
 		points.append_array(row.poly)
+	for road in road_candidates:
+		points.append_array(road.points)
 	for zone in src.zones+Source.rings(ui.plan.map_data,"growth"):
 		points.append_array(zone)
 	bounds = Rect2()
@@ -192,12 +206,15 @@ func select_all(value:bool):
 
 func refresh():
 	result = src.prepare(ui.plan,import_mode.selected!=1,sample.selected,import_mode.selected==2)
+	result.plan = RoadImport.merge(result.plan,road_candidates,import_mode.selected==1)
 	result.plan.map_data.policy = policy.selected
 	compact.visible = not result.compact.is_empty()
 	compact.text = "无梯位时按单层估算 · %d 栋" % result.compact.size()
-	notice.text = "新增 %d · 更新 %d · 提示 %d\n确认后共 %d 栋" % [result.added,result.updated,result.issues.size(),result.plan.footprints.size()]
-	issues.text = ("地面道路线两侧各 3.5 m 预留，仅约束推测与移动。\n" if not region.roads.is_empty() else "")+"点击建筑选取或排除，滚轮缩放，右键平移。连续圈选可合并，Shift 排除。\n\n"+"\n".join(result.issues)
-	get_ok_button().disabled = result.added+result.updated==0
+	notice.text = "新增 %d · 更新 %d · 道路 %d 条 · 提示 %d\n确认后共 %d 栋" % [result.added,result.updated,road_candidates.size(),result.issues.size(),result.plan.footprints.size()]
+	var all_issues: Array = result.issues.duplicate()
+	all_issues.append_array(road_issues)
+	issues.text = ("道路将生成正式三维对象；未知高架标高需在主视调整。\n" if not road_candidates.is_empty() else "")+"点击建筑选取或排除，滚轮缩放，右键平移。连续圈选可合并，Shift 排除。\n\n"+"\n".join(all_issues)
+	get_ok_button().disabled = result.added+result.updated==0 and road_candidates.is_empty()
 	preview.queue_redraw()
 	overlay.queue_redraw()
 
@@ -289,7 +306,7 @@ func apply():
 	commit_preview()
 
 func commit_preview():
-	if result.is_empty() or result.added+result.updated==0:
+	if result.is_empty() or result.added+result.updated==0 and road_candidates.is_empty():
 		return
 	if Doc.revision(ui.plan)!=revision:
 		notice.text = "方案已变化，请重新打开导入预览"

@@ -19,13 +19,13 @@ static func encode(obj: Resource) -> Dictionary:
 	var data := {}
 	for key in fields(obj):
 		var v: Variant = obj.get(key)
-		if key in ["handles","map_data","roof","custom_attachments","ground_roads"] and v.is_empty():
+		if key in ["handles","map_data","roof","custom_attachments","ground_roads","heights","source"] and v.is_empty():
 			continue
 		if CHILDREN.has(key):
 			data[key] = []
 			for child in v:
 				data[key].append(encode(child))
-		elif v is PackedVector2Array or v is PackedInt32Array:
+		elif v is PackedVector2Array or v is PackedInt32Array or v is PackedFloat32Array:
 			data[key] = PCGEditCommand.normalize_value(Array(v))
 		else:
 			data[key] = PCGEditCommand.normalize_value(v)
@@ -51,6 +51,9 @@ static func decode(data: Variant, obj: Resource, depth := 0) -> bool:
 		keys.erase("roof")
 	if obj is PCGBuildingFootprint and data is Dictionary and not data.has("custom_attachments"):
 		keys.erase("custom_attachments")
+	if obj is PCGGroundRoad and data is Dictionary:
+		for optional in ["heights","source"]:
+			if not data.has(optional): keys.erase(optional)
 	if depth>2 or not data is Dictionary or not data.has_all(keys) or data.size()!=keys.size():
 		return false
 	for key in keys:
@@ -92,6 +95,10 @@ static func decode(data: Variant, obj: Resource, depth := 0) -> bool:
 				if x!=floor(x):
 					return false
 			dest = PackedInt32Array(v)
+		elif dest is PackedFloat32Array:
+			if not v is Array or not numbers(v,v.size()):
+				return false
+			dest = PackedFloat32Array(v)
 		elif dest is Vector2 or dest is Color:
 			if not numbers(v,2 if dest is Vector2 else 4):
 				return false

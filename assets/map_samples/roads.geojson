@@ -1,0 +1,5 @@
+{"type":"FeatureCollection","pcg_units":"m","roads":[[[-30,-15],[25,-15],[25,25]],{"id":"viaduct","points":[[-30,0],[30,0]],"width":7,"kind":"elevated","heights":[6,6]}],"blocks":[[[-30,-20],[30,-20],[30,30],[-30,30],[-30,-20]]],"features":[
+{"type":"Feature","id":"road-demo-warehouse","properties":{"name":"高架旁机库","building":"warehouse","num_floors":1,"eave_height":4.8},"geometry":{"type":"Polygon","coordinates":[[[-20,-10],[-5,-10],[-5,10],[-20,10],[-20,-10]]]}},
+{"type":"Feature","id":"road-demo-housing","properties":{"name":"沿街住宅","building":"housing","num_floors":3},"geometry":{"type":"Polygon","coordinates":[[[10,5],[20,5],[20,20],[10,20],[10,5]]]}},
+{"type":"Feature","id":"ramp","properties":{"highway":"service","bridge":"yes","width":5,"elevation":6},"geometry":{"type":"LineString","coordinates":[[-30,0],[-30,15],[-15,25]]}}
+]}

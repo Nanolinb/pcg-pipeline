@@ -81,6 +81,8 @@ run_logged_test "interior levels and wall visibility" "INTERIOR_LEVELS: PASS" "$
 run_logged_test "interior templates" "INTERIOR_TEMPLATES: PASS" "$GODOT_BIN" --headless --path "$ROOT_DIR" -s scripts/tests/run_interior_templates_test.gd
 run_logged_test "room door and hall checks" "ROOM_CHECK: PASS" "$GODOT_BIN" --headless --path "$ROOT_DIR" -s scripts/tests/run_room_check_test.gd
 run_logged_test "ground road policies" "ROAD_TEST: PASS" "$GODOT_BIN" --headless --path "$ROOT_DIR" -s scripts/tests/run_road_test.gd
+run_logged_test "3D road and elevated supports" "ROAD_3D: PASS" "$GODOT_BIN" --headless --path "$ROOT_DIR" -s scripts/tests/run_road_3d_test.gd
+run_logged_test "external road import" "ROAD_IMPORT: PASS" "$GODOT_BIN" --headless --path "$ROOT_DIR" -s scripts/tests/run_road_import_test.gd
 run_logged_test "slot production loop" "SLOT_LOOP: PASS" "$GODOT_BIN" --headless --path "$ROOT_DIR" -s scripts/tests/run_slot_loop_test.gd
 run_logged_test "wall panel unit data" "WALL_PANEL_TEST_RESULT: PASS" "$GODOT_BIN" --headless --path "$ROOT_DIR" -s scripts/tests/run_wall_panel_test.gd
 run_logged_test "native plan and L1 integration" "PLAN_INTEGRATION: PASS" "$GODOT_BIN" --headless --path "$ROOT_DIR" -s scripts/tests/run_plan_integration.gd
