@@ -64,6 +64,9 @@ var _pan_offset := Vector2.ZERO
 var _panning := false
 var _last_pan_position := Vector2.ZERO
 var _zoom := 1.0
+var road_draft := PackedVector2Array()
+var road_preview: PCGGroundRoad
+var road_preview_outlines: Array = []
 
 func _init() -> void:
 	custom_minimum_size = Vector2(300.0, 290.0)
@@ -722,6 +725,34 @@ func _draw() -> void:
 	if floor_tools:
 		floor_tools.paint()
 		return
+	for ground_road in plan.ground_roads:
+		if ground_road==null or ground_road.points.size()<2:
+			continue
+		var points := PackedVector2Array()
+		for point in ground_road.points:
+			points.append(world_to_screen(point))
+		draw_polyline(points,Color("3d4a50"),ground_road.width*unit)
+		draw_polyline(points,Color("91aeb7"),1.2,true)
+	if road_preview!=null and road_preview.points.size()>=2:
+		var preview_points := PackedVector2Array()
+		for point in road_preview.points:
+			preview_points.append(world_to_screen(point))
+		draw_polyline(preview_points,Color("efbd7a66"),road_preview.width*unit)
+		draw_polyline(preview_points,Color("efbd7a"),2.,true)
+	for outline in road_preview_outlines:
+		var preview_outline := PackedVector2Array()
+		for point in outline:
+			preview_outline.append(world_to_screen(point))
+		if not preview_outline.is_empty():
+			preview_outline.append(preview_outline[0])
+			draw_polyline(preview_outline,Color("70e1d1"),2.,true)
+	if road_draft.size()>0:
+		var draft := PackedVector2Array()
+		for point in road_draft:
+			draft.append(world_to_screen(point))
+			draw_circle(world_to_screen(point),4.,Color("ffd166"))
+		if draft.size()>1:
+			draw_polyline(draft,Color("ffd166"),2.,true)
 	var road := _street()
 	if not road.is_empty():
 		for i in road.size():
@@ -768,6 +799,22 @@ func _draw() -> void:
 		else:
 			for point in footprint.polygon:
 				draw_circle(world_to_screen(point), 5.0 if selected else 3.5, Color("ffe29a") if selected else Color("b9d5d8"))
+		for section in footprint.fused_sections if footprint.is_fused() else [footprint]:
+			for item in section.custom_attachments:
+				var poly: PackedVector2Array = section.normalized_polygon()
+				if item.edge<0 or item.edge>=poly.size():
+					continue
+				var a: Vector2 = poly[item.edge]
+				var b: Vector2 = poly[(item.edge+1)%poly.size()]
+				var tangent := (b-a).normalized()
+				var outward := Vector2(tangent.y,-tangent.x)
+				var center := a.lerp(b,float(item.u))
+				var along := tangent*float(item.width)*.5
+				var depth := outward*.12
+				var strip := PackedVector2Array([center-along,center+along,center+along+depth,center-along+depth])
+				for index in strip.size():
+					strip[index] = world_to_screen(strip[index])
+				draw_colored_polygon(strip,Color("efbd7a"))
 	_draw_connectors()
 	_draw_skybridges()
 	_draw_knots()

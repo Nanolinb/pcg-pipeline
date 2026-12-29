@@ -16,6 +16,7 @@ enum Role {
 	BALCONY,
 	DOUBLE_DOOR,
 	SKYBRIDGE,
+	GATE,
 }
 
 enum Geometry {
@@ -31,6 +32,7 @@ enum Geometry {
 	BALCONY,
 	DOUBLE_DOOR,
 	SKYBRIDGE,
+	GATE,
 }
 
 @export var id: StringName = &""

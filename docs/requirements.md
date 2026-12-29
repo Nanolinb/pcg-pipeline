@@ -59,7 +59,7 @@
 - 主场景提供“打开建筑平面工作台”入口；独立场景为 `scenes/building_workbench.tscn`，保留原表面组件示例。
 - `PCGBuildingPlan` 保存多个带稳定 ID 的面岛；`PCGBuildingFootprint` 保存二维轮廓、楼层、层高、种子、材质和标准组件绑定。
 - 同一轮廓驱动封闭主体、屋顶、立面开间、门窗、女儿墙、墙角柱、遮阳棚和屋顶检修屋，不以随机撒点代替几何派生。
-- 十一份基础组件位于 `assets/building_components/`，由 `PCGBuildingComponentCatalog` 统一加载、校验和按角色绑定；新增规则见 `docs/building_component_authoring.md`。
+- 十三份基础组件位于 `assets/building_components/`，由 `PCGBuildingComponentCatalog` 统一加载、校验和按角色绑定；其中 `gate_industrial` 用于自定义墙面附着。新增规则见 `docs/building_component_authoring.md`。
 - 装饰库包含屋顶晾衣架、有/无衣服的窗外晾衣杆、小阳台及带遮阳顶的双门入口；晾衣杆变体使用相同角色和独立确定性选择，双门通过 `use_double_entrance` 显式启用。
 - 屋顶装饰锚点必须位于轮廓内；阳台和晾衣杆从上层窗户派生，楼层或平面变化后与主体同步重建。
 - 屋顶晾衣架必须先扣除女儿墙厚度和安全间距，再用完整底座/横杆占地检查容纳；支持 0°/90° 放置并避开检修屋，无法容纳时不得生成。
@@ -88,7 +88,7 @@
 - 每栋建筑使用独立确定性随机流，局部编辑只替换受影响建筑；非法输入保留上一份有效显示并报告错误。
 - 建筑回归命令为 `godot --headless --path . -s scripts/tests/run_building_test.gd`，墙板回归为 `godot --headless --path . -s scripts/tests/run_wall_panel_test.gd`，均纳入 `tools/run_gate.sh`。
 - 墙板真实输入与截图复验命令为 `godot --path . -s scripts/tests/run_wall_panel_graphical_test.gd`，覆盖预览点击、模数键盘输入、确认融合、撤销和单栋重建隔离。
-- 本原型不宣称已经完成正式 BuildingRecipe、槽位生产闭环、任意布尔开洞或城市级布局；这些仍按路线图后续阶段执行。派生墙板同样只是预览/派生数据，不等同正式封闭发布资产。
+- 本原型已实现 `scripts/contracts/` 的最小 BuildingRecipe/槽位生产闭环，但不宣称完成完整 Socket/Port schema、任意布尔开洞、参数化组合件、完整样本工作台或城市级布局。派生墙板同样只是预览/派生数据，不等同正式封闭发布资产。
 
 ## L0 资产任务当前基线
 - `surface_components` 面板顶部提供“资产任务”入口，打开“L0 资产任务与精度规范”窗口。
@@ -111,7 +111,8 @@
 ### 当前已实现
 - L0 支持手工建立任务、精度/接口/来源校验和原子保存。
 - L1 支持候选几何验收、校准、试装、真实 LOD、占用和正式发布/重载。
-- 当前尚未实现白盒占位批量提取、需求归并、统一生产收件箱、槽位绑定和 BuildingRecipe 纵向闭环。
+- `scripts/contracts/` 支持槽位占位、兼容需求归并、历史任务复用、统一候选入口、SlotBinding 批量回填和 BuildingRecipe 保存重开/局部实例更新；`G3A_SlotLoop` 验证 12 槽位归并为 3 个任务及失败零副作用。
+- 完整库资产自动匹配、目录/压缩包/manifest 收件 UI、Socket/Port schema、参数化组合件和完整样本工作台仍未实现。
 
 ### 必须贯彻的生产闭环
 - 固定顺序为：已确认概念设计 → 建筑功能白盒/组件占位 → 批量提取并归并标准组件需求 → 批量生成 L0 任务 → 按概念稿风格分发给 Tripo/Meshy、人工或程序生成器 → 统一 L1 验收发布 → 按槽位批量绑定并替换占位显示 → BuildingRecipe 保存、重开和局部重建。
@@ -122,10 +123,23 @@
 - “替换白盒”只更新显示与绑定；功能白盒、槽位、接口、碰撞和占用数据必须持久保留。
 - 候选失败时，白盒、既有绑定、其他槽位和发布目录必须零副作用。
 
-### 新增前置契约（v0.17～v0.20）
-- v0.17：冻结 ComponentSlot、RequirementSpec、ProductionBatch、CandidateEnvelope 和资产版本依赖，建立统一收件箱与生产分发。
-- v0.18：建立功能白盒占位、批量需求提取、兼容归并、库资产/旧任务复用和批量任务生成。
-- v0.20：建立 SlotBinding、批量绑定与替换、BuildingRecipe 保存重开、局部重建和 `G3A_SlotLoop` 端到端验收。
+### 前置契约当前进度（v0.17～v0.20）
+- 已提前落地最小纵向切片：ComponentSlot、RequirementSpec、ProductionBatch、CandidateEnvelope、资产版本依赖、统一程序入口、SlotBinding、BuildingRecipe 保存重开与局部实例更新。
+- 已有合格历史任务会复用；已有合格库资产的自动优先匹配仍需接入完整生产 UI。
+- 尚未完成完整 Socket/Port、全量白盒提取 UI、AssemblyRecipe、路径网络协同和样本工作台；不能因 v0.17 版本号将这些后续路线标记为全部完成。
+
+### 建筑编辑与交互新增基线
+- 室内模板裁切后检查房间无门洞和门洞朝向，提供受限可回滚补门；二维检查不替代全楼三维寻路。
+- 门类组件可点墙放置，支持三维位置/宽高手柄和数值输入，进入撤销、存档、局部重建与资产需求；自动门窗跨楼层避让。本版不切自定义墙体洞口。
+- 工作台按七组折叠菜单整理，保留既有功能入口和页签联动。
+- `PCGGroundRoad` 正式保存道路折线、宽度、类型和标高；保护/退让/重排策略先预览，冲突时拒绝应用，无冲突时一次撤销提交。
+- 详细目标、降级边界和验收见 `docs/plans/新目标与交互优化_2026-12-29.md`。
+
+### 远期个性场景与低学习成本目标
+- 在标准建筑、室内、路面之上扩展蒸汽/废土/赛博等风格的外露管线、非标装置、外部楼梯、风管、支撑、招牌与环境 Deco。
+- 组合件通过端口、路径、支撑、占用和 LOD 驱动；复用 PipeWeaver 路径与统一槽位生产链，不合并两个主程序。
+- 资产缺失时提供可见、可保存、可批量替换的 Deco Placeholder，保留语义、尺寸、风格、挂载点和占用；缺资产不得伪装为已完成。
+- 通过语义分类、搜索、吸附、统一上下文面板、组合件收藏和批量替换降低学习成本。
 
 ### 未来在线 AI 接入
 - v0.30 只承担通用外部命令 API、权限、审计、配额和规模化自动化，不再把 Tripo/Meshy 当作首次生产接入。

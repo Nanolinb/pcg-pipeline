@@ -45,6 +45,9 @@ func snapshot() -> Dictionary:
 	var skybridges: Array = []
 	for bridge in plan.skybridges:
 		skybridges.append(bridge.duplicate(true) if bridge != null else null)
+	var ground_roads: Array = []
+	for road in plan.ground_roads:
+		ground_roads.append(road.duplicate(true) if road!=null else null)
 	return {
 		"master_seed": plan.master_seed, "terrain_slope": plan.terrain_slope,
 		"map_data": plan.map_data.duplicate(true),
@@ -53,6 +56,7 @@ func snapshot() -> Dictionary:
 		"footprints": footprints,
 		"connectors": connectors,
 		"skybridges": skybridges,
+		"ground_roads": ground_roads,
 	}
 
 # 与旧工作台 _restore_plan 的数据部分相同；选择/UI 同步由回调负责。
@@ -70,6 +74,9 @@ func restore(snapshot: Dictionary) -> void:
 	plan.skybridges.clear()
 	for bridge in snapshot["skybridges"]:
 		plan.skybridges.append(bridge.duplicate(true) if bridge != null else null)
+	plan.ground_roads.clear()
+	for road in snapshot.get("ground_roads",[]):
+		plan.ground_roads.append(road.duplicate(true) if road!=null else null)
 
 func restore_footprint(id: StringName, snapshot: Dictionary) -> void:
 	_apply_footprint_patch(id, snapshot)

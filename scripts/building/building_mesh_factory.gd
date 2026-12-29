@@ -44,6 +44,8 @@ static func component(definition) -> ArrayMesh:
 			return _balcony(definition.size)
 		definition.Geometry.DOUBLE_DOOR:
 			return _double_door(definition.size, definition.frame_width)
+		definition.Geometry.GATE:
+			return _industrial_gate(definition.size, definition.frame_width)
 		definition.Geometry.SKYBRIDGE:
 			var groups := skybridge_part_groups(definition)
 			var mesh := MeshBuildUtil.boxes(groups["frame"] + groups["roof"])
@@ -629,6 +631,29 @@ static func _beam_between(start: Vector3, end: Vector3, thickness: float) -> Dic
 		"center": (start + end) * 0.5,
 		"basis": Basis(Quaternion(Vector3.UP, delta.normalized())),
 	}
+
+static func _industrial_gate(size: Vector3, width: float) -> ArrayMesh:
+	var frame := _rect_ring(size,width)
+	var rail := MeshBuildUtil.boxes([
+		{"size":Vector3(size.x+width,width*1.4,size.z*1.3),"center":Vector3(0.,size.y*.5,0.)},
+		{"size":Vector3(size.x+width,width*.7,size.z*1.8),"center":Vector3(0.,-size.y*.5,0.)},
+	])
+	var surface := SurfaceTool.new()
+	surface.begin(Mesh.PRIMITIVE_TRIANGLES)
+	surface.append_from(frame,0,Transform3D.IDENTITY)
+	surface.append_from(rail,0,Transform3D.IDENTITY)
+	var mesh := surface.commit()
+	var inner_width := size.x-width*2.
+	var inner_height := size.y-width*2.
+	var panels := [
+		{"size":Vector3(inner_width*.5-.015,inner_height,size.z*.22),"center":Vector3(-inner_width*.25,0.,size.z*.12)},
+		{"size":Vector3(inner_width*.5-.015,inner_height,size.z*.22),"center":Vector3(inner_width*.25,0.,size.z*.12)},
+	]
+	for y in [-.32,0.,.32]:
+		panels.append({"size":Vector3(inner_width,.045,size.z*.3),"center":Vector3(0.,inner_height*y,size.z*.15)})
+	var accent := MeshBuildUtil.boxes(panels)
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES,accent.surface_get_arrays(0))
+	return mesh
 
 static func _double_door(size: Vector3, width: float) -> ArrayMesh:
 	var frame := _rect_ring(Vector3(size.x * 0.9, size.y * 0.82, 0.14), width)

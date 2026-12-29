@@ -109,6 +109,7 @@ func _build_fused(footprint: PCGBuildingFootprint, master_seed: String,
 			if local:
 				local_ports.append(local)
 				exclusions.append(local.exclusion(section))
+		exclusions.append_array(preload("res://scripts/building/wall_attach.gd").exclusions(section))
 		var result := _build_single(section, master_seed, catalog, source_obstacles, exclusions, terrain, local_ports, false,ports,grouped)
 		if not result["errors"].is_empty():
 			root.free()
@@ -191,6 +192,19 @@ func _build_single(footprint: PCGBuildingFootprint, master_seed: String,
 	var components := Node3D.new()
 	components.name = "StandardComponents"
 	root.add_child(components)
+	var custom := Node3D.new()
+	custom.name = "CustomAttachments"
+	root.add_child(custom)
+	for item in footprint.custom_attachments:
+		var definition := catalog.get_definition(StringName(item.component_id))
+		if definition==null:
+			continue
+		var transform := preload("res://scripts/building/wall_attach.gd").facade_transform(footprint,item)
+		var component_scale := Vector3(float(item.width)/definition.size.x,float(item.height)/definition.size.y,1.)
+		_add_component(custom,definition,transform,component_scale,footprint.id)
+		var visual := custom.get_child(custom.get_child_count()-1)
+		visual.set_meta("attachment_id",item.id)
+	root.set_meta("custom_attachment_count",custom.get_child_count())
 	var random := PCGDeterministicRng.create_stream(master_seed, {
 		"building": footprint.id, "purpose": &"detail",
 	})
@@ -425,7 +439,7 @@ func _build_single(footprint: PCGBuildingFootprint, master_seed: String,
 		root.add_child(interior["root"])
 		interior_triangles = int(interior["triangle_count"])
 		root.set_meta("floor_connection_count", 0)
-	root.set_meta("triangle_count", wall_triangles + _component_triangles(components) + interior_triangles)
+	root.set_meta("triangle_count", wall_triangles + _component_triangles(components) + _component_triangles(custom) + interior_triangles)
 	# 与 PCGBuildingPlan.facade_signature_for 保持一致：增量重建的脏检查才能识别避让区变化。
 	var connector_data: Array = []
 	for connector in connectors:

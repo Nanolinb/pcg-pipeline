@@ -73,4 +73,5 @@ func binding_errors(footprint: PCGBuildingFootprint) -> PackedStringArray:
 			issues.append("%s：组件 %s 的角色不匹配。" % [footprint.id, binding[0]])
 	if in_role(Definition.Role.WINDOW_DRYING_ROD).is_empty():
 		issues.append("%s：缺少窗外晾衣杆组件。" % footprint.id)
+	issues.append_array(preload("res://scripts/building/wall_attach.gd").validation_errors(footprint,self))
 	return issues

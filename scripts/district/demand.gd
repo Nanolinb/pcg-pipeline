@@ -36,26 +36,29 @@ static func collect(built: Dictionary, catalog: PCGBuildingComponentCatalog, anc
 		out.append(_slot(panel.slot_id,"panel_"+k,PANEL_NAMES[k],
 			Vector3(w,panel.y1-panel.y0,PCGBuildingInteriorGenerator.WALL_THICKNESS),"host"))
 	var counters := {}
-	for mesh in root.get_node("StandardComponents").get_children():
-		var def := catalog.get_definition(mesh.get_meta("component_id"))
-		var key := String(def.id)
-		if mesh.has_meta("window_open"):
-			key += "_open"
-		var index: int = counters.get(key,0)
-		counters[key] = index+1
-		if mesh.get_meta("occluded_by_passage",false):
+	for group_name in ["StandardComponents","CustomAttachments"]:
+		if not root.has_node(group_name):
 			continue
-		var anchor := str(mesh.get_meta("slot_id", str(index)))
-		var category := "decoration"
-		match def.role:
-			Role.DOOR, Role.DOUBLE_DOOR: category = "door"
-			Role.WINDOW: category = "window"
-			Role.CORNER_POST: category = "support"
-		var title := def.display_name + (" · 开启" if mesh.has_meta("window_open") else "")
-		out.append(_slot("%s:%s:%s" % [root.get_meta("footprint_id"),key,anchor],
-			key,title,def.size*mesh.scale.abs(),category))
-		if mesh.has_meta("slot_id") and def.role in [Role.AWNING,Role.WINDOW_DRYING_ROD]:
-			anchors[out.back().id] = mesh
+		for mesh in root.get_node(group_name).get_children():
+			var def := catalog.get_definition(mesh.get_meta("component_id"))
+			var key := String(def.id)
+			if mesh.has_meta("window_open"):
+				key += "_open"
+			var index: int = counters.get(key,0)
+			counters[key] = index+1
+			if mesh.get_meta("occluded_by_passage",false):
+				continue
+			var anchor := str(mesh.get_meta("slot_id",mesh.get_meta("attachment_id",str(index))))
+			var category := "decoration"
+			match def.role:
+				Role.DOOR, Role.DOUBLE_DOOR, Role.GATE: category = "door"
+				Role.WINDOW: category = "window"
+				Role.CORNER_POST: category = "support"
+			var title := def.display_name + (" · 开启" if mesh.has_meta("window_open") else "")
+			out.append(_slot("%s:%s:%s" % [root.get_meta("footprint_id"),key,anchor],
+				key,title,def.size*mesh.scale.abs(),category))
+			if mesh.has_meta("slot_id") and def.role in [Role.AWNING,Role.WINDOW_DRYING_ROD]:
+				anchors[out.back().id] = mesh
 	_collect_stairs(root,out)
 	return out
 

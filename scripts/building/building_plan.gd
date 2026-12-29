@@ -12,6 +12,7 @@ extends Resource
 @export var footprints: Array[PCGBuildingFootprint] = []
 @export var connectors: Array[PCGSkybridgeConnector] = []
 @export var skybridges: Array[PCGSkybridgeDefinition] = []
+@export var ground_roads: Array[PCGGroundRoad] = []
 
 func validation_errors() -> PackedStringArray:
 	var errors := PackedStringArray()
@@ -48,6 +49,16 @@ func validation_errors() -> PackedStringArray:
 		bridge_ids[bridge.id] = true
 		if not connector_ids.has(bridge.connector_a) or not connector_ids.has(bridge.connector_b):
 			errors.append("廊桥 %s 引用了不存在的结合点。" % bridge.id)
+	var road_ids := {}
+	for road in ground_roads:
+		if road==null:
+			errors.append("平面包含空道路。")
+			continue
+		for issue in road.validation_errors():
+			errors.append("%s：%s" % [road.id,issue])
+		if road_ids.has(road.id):
+			errors.append("重复道路 ID：%s。" % road.id)
+		road_ids[road.id] = true
 	return errors
 
 func get_footprint(id: StringName) -> PCGBuildingFootprint:
@@ -83,6 +94,7 @@ func facade_exclusions_for(id: StringName) -> Array:
 		return result
 	for connector in connectors_for_building(id):
 		result.append(connector.exclusion(footprint))
+	result.append_array(preload("res://scripts/building/wall_attach.gd").exclusions(footprint))
 	return result
 
 # 单栋建筑的生成输入签名：生成器 semantic_digest 与工作台脏检查共用同一来源，
@@ -128,12 +140,17 @@ func semantic_data() -> Dictionary:
 	for bridge in skybridges:
 		if bridge != null:
 			bridge_items.append(bridge.semantic_data())
+	var road_items: Array = []
+	for road in ground_roads:
+		if road!=null:
+			road_items.append(road.semantic_data())
 	return {
 		"master_seed": master_seed,
 		"terrain_slope": [terrain_slope.x, terrain_slope.y],
 		"footprints": items,
 		"connectors": connector_items,
 		"skybridges": bridge_items,
+		"ground_roads": road_items,
 	}
 
 static func demo() -> PCGBuildingPlan:

@@ -11,6 +11,10 @@ const Gizmos = preload("res://scripts/building/skybridge_gizmos.gd")
 const MeshBuildUtil = preload("res://addons/pcg_shared/mesh_build_util.gd")
 const InteriorGen = preload("res://scripts/building/building_interior_generator.gd")
 const DetailWindow = preload("res://scripts/building/building_detail_window.gd")
+const Attach = preload("res://scripts/building/wall_attach.gd")
+const AttachGizmos = preload("res://scripts/building/wall_attach_gizmos.gd")
+const RoadController = preload("res://scripts/building/road_controller.gd")
+const RoadGenerator = preload("res://scripts/building/road_generator.gd")
 
 class FitIconButton extends Button:
 	func _draw() -> void:
@@ -33,7 +37,18 @@ var project_path := Doc.PATH
 var landscape := Node3D.new()
 var infrastructure
 var tool_scroll: ScrollContainer
-var bridge_heading: Label
+var bridge_heading: Button
+var tool_groups := {}
+var ground_road_tools: VBoxContainer
+var road_root: Node3D
+var road_list := OptionButton.new()
+var road_width_spin: SpinBox
+var road_policy := OptionButton.new()
+var road_status: Label
+var road_drawing := false
+var road_candidate: PCGGroundRoad
+var road_preview_result := {}
+var _road_syncing := false
 var surface_window: Window
 var pipe_pid := -1
 var attachment_button := Button.new()
@@ -56,6 +71,19 @@ var selected_connector_id: StringName = &""
 var selected_node_index: int = -1
 var camera: Camera3D
 var gizmos: PCGSkybridgeGizmos
+var attachment_gizmos: Node3D
+var selected_attachment_id := ""
+var selected_attachment_building_id: StringName = &""
+var attachment_place_component := ""
+var attachment_panel: VBoxContainer
+var attachment_label: Label
+var attachment_width_spin: SpinBox
+var attachment_height_spin: SpinBox
+var attachment_u_spin: SpinBox
+var attachment_y_spin: SpinBox
+var _attachment_drag: Dictionary = {}
+var _attachment_drag_before: Dictionary = {}
+var _updating_attachment_ui := false
 var right_panel: PanelContainer
 var _main_drag: Dictionary = {}
 var _main_drag_before: Dictionary = {}
@@ -148,11 +176,17 @@ func _ready() -> void:
 	building_root = Node3D.new()
 	building_root.name = "Buildings"
 	add_child(building_root)
+	road_root = Node3D.new()
+	road_root.name = "GroundRoads"
+	add_child(road_root)
 	_build_ui()
 	_update_terrain()
 	gizmos = Gizmos.new()
 	gizmos.camera = camera
 	add_child(gizmos)
+	attachment_gizmos = AttachGizmos.new()
+	attachment_gizmos.camera = camera
+	add_child(attachment_gizmos)
 	_sync_plan()
 	if not plan.footprints.is_empty():
 		var first := plan.get_footprint(initial_selection) if initial_selection != "" else null
@@ -303,9 +337,10 @@ func _build_ui() -> void:
 		floor_tab.button_pressed = true
 		floor_tools.enter())
 	skybridge_tab_button = _editor_tab(editor_tabs, "廊桥编辑", tab_group)
-	skybridge_tab_button.pressed.connect(func(): _set_editor_mode(
-		PCGBuildingPlanEditor.InteractionMode.BRIDGE_NODE,
-		"桥节点模式：顶视图拖动节点/手柄调水平弯曲；主视图拖贝塞尔手柄调垂直弯曲。"))
+	skybridge_tab_button.pressed.connect(func():
+		_set_tool_group(bridge_heading,true)
+		_set_editor_mode(PCGBuildingPlanEditor.InteractionMode.BRIDGE_NODE,
+			"桥节点模式：顶视图拖动节点/手柄调水平弯曲；主视图拖贝塞尔手柄调垂直弯曲。"))
 	footprint_tab_button.set_pressed_no_signal(true)
 	plan_editor = _make_plan_editor()
 	left_layout.add_child(plan_editor)
@@ -329,42 +364,73 @@ func _build_ui() -> void:
 	left.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	left.add_theme_constant_override("separation", 9)
 	tool_scroll.add_child(left)
-	_button(left,"导入地图  ·  图片 / 坐标 / GeoJSON",_map_import)
-	_button(left,"地图属性保护",func(): preload("res://scripts/map_import/map_source.gd").locks_dialog(self))
-	plan_editor.add_outline_tools(left)
-	_button(left, "打开独立细节窗口", _open_detail_window)
-	_button(left, "新增面岛 / 建筑", _add_footprint)
-	_button(left, "循环切分选中面岛", _split_selected)
-	fusion_button = _button(left, "接触 / 融合选中建筑", _fuse_selected)
+	var main_group := _tool_group(left,"平面与主体",true)
+	plan_editor.add_outline_tools(main_group)
+	_button(main_group, "打开独立细节窗口", _open_detail_window)
+	_button(main_group, "新增面岛 / 建筑", _add_footprint)
+	_button(main_group, "循环切分选中面岛", _split_selected)
+	fusion_button = _button(main_group, "接触 / 融合选中建筑", _fuse_selected)
 	fusion_button.disabled = true
-	separate_button = _button(left, "分离融合建筑", _separate_selected)
+	separate_button = _button(main_group, "分离融合建筑", _separate_selected)
 	separate_button.disabled = true
 	fusion_mode_option = _make_fusion_mode_option()
-	left.add_child(fusion_mode_option)
-	_button(left,"屋顶结构  ·  分区与高度",func(): preload("res://scripts/building/roof_editor.gd").new().edit(self))
-	_button(left,"内院  ·  拆为楼翼 / 重组整栋",func(): preload("res://scripts/map_import/courtyard.gd").toggle(self))
-	_button(left,"整栋 / 分翼编辑",func(): preload("res://scripts/map_import/courtyard.gd").edit(self))
-	interior_button = _button(left, "内部结构生成 / 侧视查看", _toggle_interior_preview)
+	main_group.add_child(fusion_mode_option)
+	_button(main_group, "删除选中面岛", _delete_selected)
+	_add_hint(main_group, "Shift+单击可多选建筑；至少两栋轮廓相交/相接时才能融合。")
+	var interior_group := _tool_group(left,"室内与模板",true)
+	interior_button = _button(interior_group, "内部结构生成 / 侧视查看", _toggle_interior_preview)
 	interior_button.disabled = true
 	add_child(template_dialog)
 	template_dialog.submitted.connect(_submit_routes)
-	_button(left,"室内布局模板 / 导入平面图",_templates)
+	_button(interior_group,"室内布局模板 / 导入平面图",_templates)
 	add_child(route_dialog)
 	route_dialog.submitted.connect(_submit_routes)
-	_button(left,"编辑标准层 / 楼梯、通道与隔墙",_edit_routes)
+	_button(interior_group,"编辑标准层 / 楼梯、通道与隔墙",_edit_routes)
 	interior_button.tooltip_text = "选中单栋建筑后可用：正交侧视，外墙与附着组件半透明，再次点击恢复。"
-	_button(left, "删除选中面岛", _delete_selected)
-	_add_hint(left, "Shift+单击可多选建筑；至少两栋轮廓相交/相接时才能融合。")
-	left.add_child(HSeparator.new())
-	_add_heading(left, "廊桥编辑")
-	bridge_heading = left.get_child(-1)
-	_mode_button(left, "模式：标注结合点", PCGBuildingPlanEditor.InteractionMode.CONNECTOR,
+	var attach_group := _tool_group(left,"立面附着组件",true)
+	for definition in catalog.definitions:
+		if definition.role in [PCGBuildingComponentDefinition.Role.GATE,PCGBuildingComponentDefinition.Role.DOOR,PCGBuildingComponentDefinition.Role.DOUBLE_DOOR]:
+			_button(attach_group,"放置 · "+definition.display_name,_begin_attachment_placement.bind(String(definition.id)))
+		else:
+			_add_hint(attach_group, "%s · %s" % [definition.display_name, _role_name(definition.role)])
+	_button(attach_group,"取消附着放置",func(): attachment_place_component = ""; status_label.text = "已退出墙面附着放置。")
+	for error in catalog.errors:
+		_add_hint(attach_group, error)
+	_add_hint(attach_group, "点“放置”后点击主视图墙面；选中可拖动青色位置手柄、黄色宽高手柄，或在右侧输入数值。\n本版为附着显示与自动门窗避让，不切墙体洞口。")
+	var roof_group := _tool_group(left,"屋顶与内院",false)
+	_button(roof_group,"屋顶结构  ·  分区与高度",func(): preload("res://scripts/building/roof_editor.gd").new().edit(self))
+	_button(roof_group,"内院  ·  拆为楼翼 / 重组整栋",func(): preload("res://scripts/map_import/courtyard.gd").toggle(self))
+	_button(roof_group,"整栋 / 分翼编辑",func(): preload("res://scripts/map_import/courtyard.gd").edit(self))
+	ground_road_tools = _tool_group(left,"地面道路与场地",false)
+	_button(ground_road_tools,"绘制地面道路",_begin_road_drawing)
+	_button(ground_road_tools,"完成道路并预览",_finish_road_drawing)
+	road_list.item_selected.connect(_on_road_selected)
+	ground_road_tools.add_child(road_list)
+	road_width_spin = _spin_row(ground_road_tools,"道路宽度（米）",2.,32.,.5)
+	road_width_spin.value = 6.
+	road_width_spin.value_changed.connect(_on_road_width_changed)
+	for pair in [["保护已有建筑","protect"],["相交建筑退让","retreat"],["重排可移动建筑","replan"]]:
+		road_policy.add_item(pair[0])
+		road_policy.set_item_metadata(road_policy.item_count-1,pair[1])
+	road_policy.item_selected.connect(func(_index): _preview_road())
+	ground_road_tools.add_child(road_policy)
+	_button(ground_road_tools,"预览道路影响",_preview_road)
+	_button(ground_road_tools,"应用道路（一次撤销）",_apply_road)
+	_button(ground_road_tools,"删除选中道路",_delete_road)
+	road_status = Label.new()
+	road_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	road_status.add_theme_color_override("font_color",Color("9fc4ce"))
+	road_status.text = "逐点在顶视图绘制，双击或右键完成。"
+	ground_road_tools.add_child(road_status)
+	var bridge := _tool_group(left,"廊桥编辑",false)
+	bridge_heading = bridge.get_meta("heading")
+	_mode_button(bridge, "模式：标注结合点", PCGBuildingPlanEditor.InteractionMode.CONNECTOR,
 		"结合点模式：点击建筑立面边缘放置廊桥结合点；点击已有结合点选中后，可用下方“结合点楼层”修改其楼层。")
-	_mode_button(left, "模式：桥节点编辑", PCGBuildingPlanEditor.InteractionMode.BRIDGE_NODE,
+	_mode_button(bridge, "模式：桥节点编辑", PCGBuildingPlanEditor.InteractionMode.BRIDGE_NODE,
 		"桥节点模式：顶视图拖动节点/手柄调水平弯曲；主视图拖贝塞尔手柄调垂直弯曲，拖中点截面框调宽高；\n拖动结合点沿建筑轮廓移动（端点联动锁定），删除模式下点结合点可删除并重新标注。")
 	var node_ops := HBoxContainer.new()
 	node_ops.add_theme_constant_override("separation", 6)
-	left.add_child(node_ops)
+	bridge.add_child(node_ops)
 	var add_node_button := _mode_button(node_ops, "增加节点", PCGBuildingPlanEditor.InteractionMode.BRIDGE_ADD,
 		"增加节点：点击桥曲线在最近位置插入节点；再次点击其他模式退出。")
 	add_node_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -377,27 +443,24 @@ func _build_ui() -> void:
 	gizmo_toggle.button_pressed = true
 	gizmo_toggle.focus_mode = Control.FOCUS_NONE
 	gizmo_toggle.toggled.connect(_on_gizmo_toggle)
-	left.add_child(gizmo_toggle)
-	connector_floor_spin = _spin_row(left, "结合点楼层", 0.0, 11.0, 1.0)
+	bridge.add_child(gizmo_toggle)
+	connector_floor_spin = _spin_row(bridge, "结合点楼层", 0.0, 11.0, 1.0)
 	connector_floor_spin.value = 1.0
 	connector_floor_spin.value_changed.connect(_on_connector_floor_changed)
-	_button(left, "生成廊桥（连接两个空闲结合点）", _create_skybridge)
-	regenerate_bridge_button = _button(left, "重新生成选中廊桥", _regenerate_selected_bridge)
+	_button(bridge, "生成廊桥（连接两个空闲结合点）", _create_skybridge)
+	regenerate_bridge_button = _button(bridge, "重新生成选中廊桥", _regenerate_selected_bridge)
 	regenerate_bridge_button.tooltip_text = "将桥端点重新对齐结合点，重建两端建筑门框，并按长度与曲率优化桥身分段；保留中间节点与手柄。"
 	regenerate_bridge_button.disabled = true
-	_button(left, "删除选中廊桥", _delete_selected_bridge)
+	_button(bridge, "删除选中廊桥", _delete_selected_bridge)
 	bridge_info_label = Label.new()
 	bridge_info_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	bridge_info_label.add_theme_color_override("font_color", Color("9fc4ce"))
 	bridge_info_label.text = "尚无廊桥。"
-	left.add_child(bridge_info_label)
-	_add_hint(left, "廊桥按生成数据重建：结合点所在开间的窗口自动避让并重新排布；\n多桥交叉时横截面重叠超过 60% 合并为 cross 结构，否则自动垂直错开（可用节点继续微调）。")
-	_add_heading(left, "标准组件库")
-	for definition in catalog.definitions:
-		_add_hint(left, "%s · %s" % [definition.display_name, _role_name(definition.role)])
-	for error in catalog.errors:
-		_add_hint(left, error)
-	_add_hint(left, "组件由 assets/building_components/*.tres 注册；\n新增资产不需要修改生成器。")
+	bridge.add_child(bridge_info_label)
+	_add_hint(bridge, "廊桥按生成数据重建：结合点所在开间的窗口自动避让并重新排布；\n多桥交叉时横截面重叠超过 60% 合并为 cross 结构，否则自动垂直错开（可用节点继续微调）。")
+	var map_group := _tool_group(left,"地图导入与用地",false)
+	_button(map_group,"导入地图  ·  图片 / 坐标 / GeoJSON",_map_import)
+	_button(map_group,"地图属性保护",func(): preload("res://scripts/map_import/map_source.gd").locks_dialog(self))
 
 	right_panel = PanelContainer.new()
 	right_panel.set_anchors_preset(Control.PRESET_RIGHT_WIDE)
@@ -429,6 +492,21 @@ func _build_ui() -> void:
 	seed_spin = _spin_row(right, "细节种子", 0.0, 9999.0, 1.0)
 	seed_spin.value_changed.connect(_on_seed_changed)
 	_add_hint(right, "种子修改后立即自动重建，无需应用按钮。\n每栋建筑使用独立随机流，不影响其他建筑。")
+	attachment_panel = VBoxContainer.new()
+	attachment_panel.add_theme_constant_override("separation",8)
+	right.add_child(attachment_panel)
+	_add_heading(attachment_panel,"墙面附着")
+	attachment_label = Label.new()
+	attachment_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	attachment_panel.add_child(attachment_label)
+	attachment_width_spin = _spin_row(attachment_panel,"宽度（米）",Attach.MIN_WIDTH,Attach.MAX_WIDTH,.05)
+	attachment_height_spin = _spin_row(attachment_panel,"高度（米）",Attach.MIN_HEIGHT,Attach.MAX_HEIGHT,.05)
+	attachment_u_spin = _spin_row(attachment_panel,"沿墙位置",0.,1.,.01)
+	attachment_y_spin = _spin_row(attachment_panel,"中心高度（米）",0.,200.,.05)
+	for pair in [[attachment_width_spin,"width"],[attachment_height_spin,"height"],[attachment_u_spin,"u"],[attachment_y_spin,"center_y"]]:
+		pair[0].value_changed.connect(_on_attachment_value_changed.bind(pair[1]))
+	_button(attachment_panel,"删除选中附着",_delete_selected_attachment)
+	attachment_panel.hide()
 	_add_heading(right, "墙板与融合")
 	panel_preview_check = CheckBox.new()
 	panel_preview_check.text = "墙板单元预览"
@@ -695,6 +773,32 @@ func _button(parent: Container, text: String, callback: Callable) -> Button:
 	parent.add_child(button)
 	return button
 
+func _tool_group(parent: VBoxContainer,title: String,expanded: bool) -> VBoxContainer:
+	var heading := Button.new()
+	heading.focus_mode = Control.FOCUS_NONE
+	heading.alignment = HORIZONTAL_ALIGNMENT_LEFT
+	heading.add_theme_font_size_override("font_size",18)
+	parent.add_child(heading)
+	var content := VBoxContainer.new()
+	content.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	content.add_theme_constant_override("separation",8)
+	parent.add_child(content)
+	heading.set_meta("content",content)
+	heading.set_meta("title",title)
+	content.set_meta("heading",heading)
+	heading.pressed.connect(_toggle_tool_group.bind(heading))
+	tool_groups[title] = heading
+	_set_tool_group(heading,expanded)
+	return content
+
+func _toggle_tool_group(heading: Button) -> void:
+	_set_tool_group(heading,not heading.get_meta("content").visible)
+
+func _set_tool_group(heading: Button,expanded: bool) -> void:
+	var content: VBoxContainer = heading.get_meta("content")
+	content.visible = expanded
+	heading.text = ("▾ " if expanded else "▸ ")+str(heading.get_meta("title"))
+
 func _add_heading(parent: VBoxContainer, text: String) -> void:
 	var separator := HSeparator.new()
 	parent.add_child(separator)
@@ -780,12 +884,14 @@ func _sync_plan() -> bool:
 			building_nodes.erase(id)
 	_sync_skybridges()
 	_sync_site()
+	_sync_roads()
 	plan_editor.set_plan(plan)
 	if detail_plan_editor != null:
 		detail_plan_editor.set_plan(plan)
 	_update_stats()
 	_update_fusion_button()
 	floor_tools.refresh()
+	_sync_attachment_views()
 	return true
 
 func _rebuild_building(id: StringName, nearby := {},refresh_stats := true) -> bool:
@@ -1447,6 +1553,10 @@ func _set_exterior_transparency(node: Node, value: float) -> void:
 		_set_exterior_transparency(child, value)
 
 func _select_footprint(id: StringName, additive: bool = false) -> void:
+	if id!=selected_id:
+		selected_attachment_id = ""
+		selected_attachment_building_id = &""
+		_sync_attachment_views()
 	if not _interior_preview_id.is_empty() and (additive or id != _interior_preview_id):
 		_exit_interior_preview()
 	if additive or id != selected_id:
@@ -2086,10 +2196,283 @@ func _polygon_bounds(polygon: PackedVector2Array) -> Rect2:
 func _plan_bounds() -> Rect2:
 	return FootprintGeometryOps.plan_bounds(_plan_polygons())
 
+func _sync_roads() -> void:
+	if road_root==null:
+		return
+	for child in road_root.get_children():
+		road_root.remove_child(child)
+		child.free()
+	var generated := RoadGenerator.build(plan.ground_roads)
+	for child in generated.get_children():
+		generated.remove_child(child)
+		road_root.add_child(child)
+	generated.free()
+	_road_syncing = true
+	road_list.clear()
+	road_list.add_item("选择已有道路")
+	for road in plan.ground_roads:
+		road_list.add_item("%s · %.1fm" % [road.id,road.width])
+	if road_candidate!=null:
+		for index in plan.ground_roads.size():
+			if plan.ground_roads[index].id==road_candidate.id:
+				road_list.select(index+1)
+	road_list.set_block_signals(false)
+	_road_syncing = false
+
+func _begin_road_drawing() -> void:
+	_set_editor_mode(PCGBuildingPlanEditor.InteractionMode.FOOTPRINT,"")
+	road_drawing = true
+	road_candidate = null
+	road_preview_result.clear()
+	plan_editor.road_draft = PackedVector2Array()
+	plan_editor.road_preview = null
+	plan_editor.road_preview_outlines = []
+	plan_editor.queue_redraw()
+	road_status.text = "在顶视图逐点绘制；双击或右键完成，Esc 取消。"
+
+func _road_input(event: InputEvent) -> bool:
+	if event is InputEventKey and event.pressed and not event.echo and event.keycode==KEY_ESCAPE and road_drawing:
+		road_drawing = false
+		plan_editor.road_draft = PackedVector2Array()
+		plan_editor.queue_redraw()
+		road_status.text = "已取消道路绘制。"
+		return true
+	if not road_drawing or not event is InputEventMouseButton or not event.pressed:
+		return false
+	if not plan_editor.get_global_rect().has_point(event.position):
+		return false
+	if event.button_index==MOUSE_BUTTON_RIGHT or event.button_index==MOUSE_BUTTON_LEFT and event.double_click:
+		_finish_road_drawing()
+		return true
+	if event.button_index==MOUSE_BUTTON_LEFT:
+		var point := plan_editor.screen_to_world(event.position-plan_editor.global_position)
+		if plan_editor.road_draft.is_empty() or point.distance_to(plan_editor.road_draft[-1])>=.5:
+			plan_editor.road_draft.append(point)
+			plan_editor.queue_redraw()
+			road_status.text = "已绘制 %d 个节点；双击或右键完成。" % plan_editor.road_draft.size()
+		return true
+	return false
+
+func _finish_road_drawing() -> void:
+	if not road_drawing and road_candidate!=null:
+		_preview_road()
+		return
+	if plan_editor.road_draft.size()<2:
+		road_status.text = "道路至少需要两个相距 0.5 m 的节点。"
+		return
+	road_candidate = PCGGroundRoad.new()
+	var index := plan.ground_roads.size()+1
+	var existing := plan.ground_roads.map(func(road): return road.id)
+	while StringName("road_%d" % index) in existing:
+		index += 1
+	road_candidate.id = StringName("road_%d" % index)
+	road_candidate.points = plan_editor.road_draft.duplicate()
+	road_candidate.width = road_width_spin.value
+	road_drawing = false
+	plan_editor.road_draft = PackedVector2Array()
+	_preview_road()
+
+func _on_road_selected(index: int) -> void:
+	if _road_syncing or index<=0 or index>plan.ground_roads.size():
+		return
+	road_candidate = plan.ground_roads[index-1].duplicate(true)
+	road_width_spin.set_value_no_signal(road_candidate.width)
+	_preview_road()
+
+func _on_road_width_changed(value: float) -> void:
+	if road_candidate!=null:
+		road_candidate.width = value
+		_preview_road()
+
+func _preview_road() -> void:
+	if road_candidate==null:
+		road_status.text = "请先绘制或选择一条道路。"
+		return
+	var policy: String = road_policy.get_item_metadata(maxi(0,road_policy.selected))
+	road_preview_result = RoadController.apply(plan,road_candidate,policy)
+	var outlines := []
+	for id in road_preview_result.get("moved",[]):
+		outlines.append(road_preview_result.plan.get_footprint(id).normalized_polygon())
+	for editor in [plan_editor,detail_plan_editor]:
+		if editor!=null:
+			editor.road_preview = road_candidate
+			editor.road_preview_outlines = outlines
+			editor.queue_redraw()
+	var moved: Array = road_preview_result.get("moved",[])
+	var conflicts: Array = road_preview_result.get("conflicts",[])
+	road_status.text = "预览：%d 栋退让 / 重排，%d 项冲突。" % [moved.size(),conflicts.size()]
+	if not conflicts.is_empty():
+		road_status.text += "\n%s：%s" % [conflicts[0].building,conflicts[0].reason]
+	elif moved.is_empty():
+		road_status.text += " 道路不占压建筑。"
+
+func _apply_road() -> void:
+	if road_candidate==null:
+		road_status.text = "请先绘制或选择一条道路。"
+		return
+	_preview_road()
+	if not road_preview_result.get("ok",false):
+		status_label.text = "道路仍有冲突，未修改方案；请改线、调宽或更换策略。"
+		return
+	var next: PCGBuildingPlan = road_preview_result.plan
+	var label := "应用地面道路与建筑影响规则"
+	_clear_road_preview()
+	if _replace_plan(next,label):
+		road_status.text = "道路已保存到方案，可保存重开或撤销。"
+		status_label.text = label+" · 已完成"
+
+func _delete_road() -> void:
+	var index := road_list.selected-1
+	if index<0 or index>=plan.ground_roads.size():
+		road_status.text = "请先选择要删除的道路。"
+		return
+	var next := plan.duplicate(true) as PCGBuildingPlan
+	next.ground_roads.remove_at(index)
+	_clear_road_preview()
+	_replace_plan(next,"删除地面道路")
+
+func _clear_road_preview() -> void:
+	road_candidate = null
+	road_preview_result.clear()
+	road_drawing = false
+	for editor in [plan_editor,detail_plan_editor]:
+		if editor!=null:
+			editor.road_preview = null
+			editor.road_preview_outlines = []
+			editor.road_draft = PackedVector2Array()
+			editor.queue_redraw()
+
+func _attachment_footprint():
+	for footprint in plan.footprints:
+		if footprint.id==selected_attachment_building_id:
+			return footprint
+		for section in footprint.fused_sections:
+			if section.id==selected_attachment_building_id:
+				return section
+	return null
+
+func _begin_attachment_placement(component_id: String) -> void:
+	attachment_place_component = component_id
+	_set_editor_mode(PCGBuildingPlanEditor.InteractionMode.FOOTPRINT,"")
+	status_label.text = "点击主视图中的一段墙面放置 %s；右侧可改宽高，Esc 可退出放置。" % component_id
+
+func _place_attachment(screen_position: Vector2) -> bool:
+	var definition := catalog.get_definition(StringName(attachment_place_component))
+	if definition==null:
+		return false
+	var origin := camera.project_ray_origin(screen_position)
+	var direction := camera.project_ray_normal(screen_position)
+	var best := {}
+	var target = null
+	var best_distance := INF
+	for footprint in plan.footprints:
+		for section in footprint.fused_sections if footprint.is_fused() else [footprint]:
+			var hit := Attach.raycast_facade(section,origin,direction)
+			if hit.is_empty():
+				continue
+			var distance := origin.distance_to(hit.point)
+			if distance<best_distance:
+				best_distance = distance
+				best = hit
+				target = section
+	if target==null:
+		status_label.text = "未点中建筑墙面，请调整视角后再试。"
+		return false
+	var polygon: PackedVector2Array = target.normalized_polygon()
+	var length := polygon[best.edge].distance_to(polygon[(best.edge+1)%polygon.size()])
+	var width := minf(definition.size.x,length-Attach.EDGE_MARGIN*2.)
+	var height := minf(definition.size.y,target.height()-.04)
+	if width<Attach.MIN_WIDTH or height<Attach.MIN_HEIGHT:
+		status_label.text = "墙面尺寸不足以容纳该组件。"
+		return false
+	var half_u := width*.5/length
+	var item := Attach.make(String(definition.id),best.edge,clampf(best.u,half_u+Attach.EDGE_MARGIN/length,1.-half_u-Attach.EDGE_MARGIN/length),
+		clampf(best.center_y,height*.5+.02,target.height()-height*.5),width,height,Attach.next_id(target,String(definition.id)))
+	var before := _plan_snapshot()
+	target.custom_attachments.append(item)
+	if not _sync_plan():
+		session.restore(before)
+		_sync_plan()
+		return false
+	selected_attachment_building_id = target.id
+	selected_attachment_id = item.id
+	attachment_place_component = ""
+	_register_plan_action("放置自定义墙面附着",before,_plan_snapshot())
+	_sync_attachment_views()
+	status_label.text = "已放置 %s；拖动黄色手柄调宽高，青色手柄移动，右侧可输入精确数值。" % item.id
+	return true
+
+func _select_attachment(f,id: String) -> void:
+	selected_attachment_building_id = f.id
+	selected_attachment_id = id
+	attachment_place_component = ""
+	_sync_attachment_views()
+	status_label.text = "已选中墙面附着 %s。" % id
+
+func _sync_attachment_views() -> void:
+	if attachment_gizmos!=null:
+		attachment_gizmos.rebuild(_attachment_footprint(),selected_attachment_id)
+	_update_attachment_panel()
+
+func _update_attachment_panel() -> void:
+	if attachment_panel==null:
+		return
+	var f = _attachment_footprint()
+	var item := Attach.find(f,selected_attachment_id) if f!=null else {}
+	attachment_panel.visible = not item.is_empty()
+	if item.is_empty():
+		return
+	_updating_attachment_ui = true
+	attachment_label.text = "%s / %s\n%s · 立面边 %d" % [f.id,item.id,item.component_id,item.edge]
+	attachment_width_spin.value = item.width
+	attachment_height_spin.value = item.height
+	attachment_u_spin.value = item.u
+	attachment_y_spin.value = item.center_y
+	_updating_attachment_ui = false
+
+func _on_attachment_value_changed(value: float,field: String) -> void:
+	if _updating_attachment_ui:
+		return
+	var f = _attachment_footprint()
+	var item := Attach.find(f,selected_attachment_id) if f!=null else {}
+	if item.is_empty():
+		return
+	var before := _plan_snapshot()
+	var previous: float = item[field]
+	item[field] = value
+	var problems := Attach.validation_errors(f,catalog)
+	if not problems.is_empty() or not _sync_plan():
+		item[field] = previous
+		_sync_plan()
+		status_label.text = problems[0] if not problems.is_empty() else "附着尺寸无效，已保留上一份有效显示。"
+		_update_attachment_panel()
+		return
+	_register_plan_action("修改墙面附着尺寸与位置",before,_plan_snapshot(),StringName("attachment:%s:%s" % [selected_attachment_id,field]))
+	_sync_attachment_views()
+
+func _delete_selected_attachment() -> void:
+	var f = _attachment_footprint()
+	var item := Attach.find(f,selected_attachment_id) if f!=null else {}
+	if item.is_empty():
+		return
+	var before := _plan_snapshot()
+	f.custom_attachments.erase(item)
+	selected_attachment_id = ""
+	_register_plan_action("删除自定义墙面附着",before,_plan_snapshot())
+	_sync_attachment_views()
+
 func _role_name(role: int) -> String:
-	return ["立面窗", "入口", "屋顶边线", "墙角", "立面出挑", "屋顶设备", "屋顶晾衣", "窗外晾衣", "小阳台", "双门入口", "廊桥"][role]
+	return ["立面窗", "入口", "屋顶边线", "墙角", "立面出挑", "屋顶设备", "屋顶晾衣", "窗外晾衣", "小阳台", "双门入口", "廊桥", "自定义大门"][role]
 
 func _input(event: InputEvent) -> void:
+	if _road_input(event):
+		get_viewport().set_input_as_handled()
+		return
+	if event is InputEventKey and event.pressed and not event.echo and event.keycode==KEY_ESCAPE and not attachment_place_component.is_empty():
+		attachment_place_component = ""
+		status_label.text = "已退出墙面附着放置。"
+		get_viewport().set_input_as_handled()
+		return
 	if event is InputEventKey and event.pressed and not event.echo and event.is_command_or_control_pressed() and event.keycode==KEY_S:
 		_save_plan()
 		get_viewport().set_input_as_handled()
@@ -2174,6 +2557,24 @@ func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventMouseButton:
 		if event.button_index == MOUSE_BUTTON_LEFT:
 			if event.pressed:
+				if not _over_ui(event.position) and not attachment_place_component.is_empty():
+					_place_attachment(event.position)
+					get_viewport().set_input_as_handled()
+					return
+				if not _over_ui(event.position) and attachment_gizmos!=null:
+					var attachment_hit: Dictionary = attachment_gizmos.pick(event.position)
+					if not attachment_hit.is_empty():
+						_attachment_drag = attachment_hit
+						_attachment_drag_before = _plan_snapshot()
+						get_viewport().set_input_as_handled()
+						return
+					var selected: Dictionary = attachment_gizmos.pick_attachment(event.position)
+					if not selected.is_empty():
+						var target = _attachment_footprint()
+						if target!=null:
+							_select_attachment(target,selected.id)
+							get_viewport().set_input_as_handled()
+							return
 				if not _over_ui(event.position) and gizmos.visible:
 					var hit := gizmos.pick(event.position)
 					if not hit.is_empty():
@@ -2188,6 +2589,12 @@ func _unhandled_input(event: InputEvent) -> void:
 						status_label.text = "已选中 %s 的贝塞尔手柄：上下拖动调垂直弯曲，水平移动不影响。" % hit["bridge_id"]
 						get_viewport().set_input_as_handled()
 			else:
+				if not _attachment_drag.is_empty():
+					_attachment_drag.clear()
+					_register_plan_action("拖动墙面附着",_attachment_drag_before,_plan_snapshot())
+					_attachment_drag_before.clear()
+					_sync_attachment_views()
+					get_viewport().set_input_as_handled()
 				if not _main_drag.is_empty():
 					_finish_main_drag()
 					get_viewport().set_input_as_handled()
@@ -2198,6 +2605,16 @@ func _unhandled_input(event: InputEvent) -> void:
 		elif event.button_index == MOUSE_BUTTON_WHEEL_DOWN and event.pressed:
 			camera_distance = minf(maxf(500.0,camera.far*.6), camera_distance * 1.1)
 			_update_camera()
+	elif event is InputEventMouseMotion and not _attachment_drag.is_empty():
+		var f = _attachment_footprint()
+		var item := Attach.find(f,selected_attachment_id) if f!=null else {}
+		if not item.is_empty():
+			var values: Dictionary = attachment_gizmos.drag_value(_attachment_drag,f,event.position)
+			for key in values:
+				item[key] = values[key]
+			if not values.is_empty():
+				_sync_plan()
+		get_viewport().set_input_as_handled()
 	elif event is InputEventMouseMotion and not _main_drag.is_empty():
 		_drag_main(event.position)
 		get_viewport().set_input_as_handled()
@@ -2205,7 +2622,9 @@ func _unhandled_input(event: InputEvent) -> void:
 		if event.keycode == KEY_F:
 			_reset_camera()
 		elif event.keycode == KEY_DELETE:
-			if plan_editor.interaction_mode==PlanEditor.InteractionMode.FOOTPRINT and not floor_tools.visible and not plan_editor.outline_focus.is_empty():
+			if not selected_attachment_id.is_empty():
+				_delete_selected_attachment()
+			elif plan_editor.interaction_mode==PlanEditor.InteractionMode.FOOTPRINT and not floor_tools.visible and not plan_editor.outline_focus.is_empty():
 				plan_editor._edit_knot(true)
 			else:
 				_delete_selected()

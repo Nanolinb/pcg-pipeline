@@ -5,15 +5,19 @@
 
 基于 Godot 的关卡设计骨架编辑与 PCG 工具集。让人和 AI 从关卡设计文档、平面草图或人工绘制出发，生成可编辑、可验证的建筑与空间白盒，再依据玩法约束、兼容规格和风格包检索标准资产，完成自动绑定、人工精修和局部重建。
 
-## 建筑平面工作台 · 开发分支
+## 建筑平面工作台 · v0.17.0
 
-macOS 双击 **街区工坊.command** 或运行 `./tools/launch_workbench.sh building`。使用 Godot 4.6.2。左上顶视图直接编辑，Shift 多选相接建筑后融合。上方可打开表面组件、独立 PipeWeaver 和资产需求。图纸与道路草案位于「实验」。
+macOS 双击 **街区工坊.command** 或运行 `./tools/launch_workbench.sh building`。使用 Godot 4.6.2。左上顶视图直接编辑，Shift 多选相接建筑后融合。上方可打开表面组件、独立 PipeWeaver 和资产需求。工具按主体、室内、附着、屋顶、道路、廊桥和地图分组折叠。
 
 在「主体平面」双击建筑外轮廓加点，选中节点点「贝塞尔手柄」即可拖动两侧青色圆点。参见[操作指南与截图](docs/component_docs/footprint_curve.md)。
 
 选中建筑后，在左上角点「室内」→「＋ 添加三层办公楼示例」，可直接查看 2F 的下层梯洞、上行梯、通道和贴边隔墙。切换到「隔墙」，在墙上或已有洞口点击，可设实墙、空门洞或带门扇。切换楼层或拖线时，主视图同步剖切。示例可撤销。
 
-「室内」→「布局模板」可试铺宿舍、办公室、车间和标准单间，编辑原型、提取楼层或导入线稿。参见[模板操作说明](docs/component_docs/interior_templates.md)和[10 m 示例线稿](reports/plan-workbench/interior-10m.png)。
+「室内」→「布局模板」可试铺宿舍、办公室、车间和标准单间，编辑原型、提取楼层或导入线稿。裁切后自动报告无门房间和门洞朝向，可执行受限补门。参见[模板操作说明](docs/component_docs/interior_templates.md)和[门洞检查](docs/component_docs/interior_room_check.md)。
+
+「立面附着组件」可放置工业机库大门、标准门或双门。点击墙面后拖动青色位置手柄、黄色宽高手柄，或在右侧输入宽高和位置；支持保存重开与撤销。当前是附着显示和自动门窗避让，不切自定义墙体洞口。详见[墙面附着](docs/component_docs/wall_attach.md)。
+
+「地面道路与场地」支持顶视逐点绘制、保护/退让/重排预览和一次撤销应用。正式槽位闭环位于 `scripts/contracts/`，覆盖需求归并、统一候选、L1 发布、SlotBinding 与 BuildingRecipe。详见[道路](docs/component_docs/ground_road.md)与[槽位契约](docs/component_docs/slot_contracts.md)。
 
 [室内实测与截图](docs/interior_acceptance.md) · [操作指南](docs/component_docs/district_workbench.md) · [递进计划](docs/district_plan.md) · [实机验收](docs/district_acceptance.md) · [资产适配](docs/component_docs/plan_assets.md)
 
@@ -43,7 +47,7 @@ macOS 双击 **街区工坊.command** 或运行 `./tools/launch_workbench.sh bui
 
 ### 建筑生成器与标准组件（`scripts/building/`、`assets/building_components/`）
 - 生成链 `PCGBuildingPlan → Footprint → 主体挤出 Mesh → 锚点 → 标准组件实例`；同一份轮廓驱动墙体、屋顶、立面和收边。
-- 12 份标准组件：木框窗、入口门、双门带遮阳顶、女儿墙、墙角立柱、布艺遮阳棚、小阳台、屋顶检修屋、屋顶晾衣架、窗外晾衣杆（空杆/有衣物）、标准廊桥。
+- 13 份组件：木框窗、入口门、双门带遮阳顶、女儿墙、墙角立柱、布艺遮阳棚、小阳台、屋顶检修屋、屋顶晾衣架、窗外晾衣杆（空杆/有衣物）、标准廊桥、自定义工业机库大门。
 - 确定性：每栋建筑独立随机流；单栋编辑只重建该栋；非法轮廓保留上一份有效显示。
 - 立面求解：入口优先预留，门窗与装饰统一占用/角点求解，凹角净空，屋顶完整占地验证。
 - 墙板单元数据：按每边/每楼层与可配置 `wall_panel_width`（工程默认 1.75 m，非冻结模数）划分派生墙板 slot（solid/window/door/passage/corner）；默认 `wall_panels_fused=true` 保持 DerivedSolid 单一融合网格，可切换为按 slot 分组的 WallPanels 预览（带 slot_id/panel_kind metadata）。
@@ -72,12 +76,11 @@ macOS 双击 **街区工坊.command** 或运行 `./tools/launch_workbench.sh bui
 
 ## 最近更新
 
-详见 `docs/changelog.md`（按日期倒序），近两条摘要：
+详见 `docs/changelog.md`（按日期倒序），本轮摘要：
 
-- **2026-11-20 · 墙板单元数据与融合/预览双显示（P0 切片）**：`PCGBuildingFootprint` 新增 `wall_panel_width`（工程默认 1.75 m）与 `wall_panels_fused`；派生墙板稳定 slot 数据与 WallPanels 预览，默认融合保持 DerivedSolid 兼容；详见 `docs/component_docs/building_generator.md`。
-- **2026-11-14 · 主视图截面与贝塞尔手柄、门洞随截面联动**：廊桥主视图横截面握把与贝塞尔手柄编辑；门洞/门套宽高跟随桥截面；版本统一为 0.16.3。
-- **2026-11-14 · 组件文档体系与流程固化**：新增 `docs/component_docs/` 组件文档（目标 + 修改记录结构）；`AGENTS.md` 固化修改记录与腾讯文档同步流程。
-- **2026-11-14 · 代码审查、共享原语与编辑器解耦**：生成与资产契约修复、共享网格原语/表面数学去重、工作台拆出 BuildingPlanSession 与 FootprintGeometryOps、架构检查纳入门禁。
+- **2026-12-29 · v0.17.0 建筑编辑与槽位闭环**：合入地图与屋顶分支，新增室内门洞检查/补门、可拖拽和数值编辑的工业大门、七组折叠菜单、正式地面道路与三种影响策略。
+- **2026-12-29 · G3A_SlotLoop**：12 个槽位归并为 3 个任务，AI/人工/程序候选统一 L1 发布与回填，BuildingRecipe 保存重开和单槽位局部更新，失败零副作用。
+- **远期目标**：蒸汽/废土/赛博等风格的外露管线、非标装置、外部楼梯、风管与 Deco 占位替换，复用当前槽位和 PipeWeaver 契约；详见[新目标与交互优化](docs/plans/新目标与交互优化_2026-12-29.md)。
 
 ## 验证
 
@@ -85,7 +88,7 @@ macOS 双击 **街区工坊.command** 或运行 `./tools/launch_workbench.sh bui
 ./tools/run_gate.sh   # 双工程版本检查 + 全部 headless 回归门禁
 ```
 
-当前门禁规模：建筑 125 项、墙板 55 项、廊桥 112 项、宿主 224 项，并覆盖 PipeWeaver、资产任务与标准化等完整门禁。历史发布与验收证据见 `docs/releases/` 与 `reports/`。
+当前新增专项规模：建筑 174 项、墙面附着 23 项、门洞检查 11 项、道路 19 项、槽位闭环 24 项；并覆盖室内模板、墙板、廊桥、PipeWeaver、资产任务与标准化等完整门禁。历史发布与验收证据见 `docs/releases/` 与 `reports/`。
 
 墙板真实输入与视口截图可单独复验：
 

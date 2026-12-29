@@ -5,7 +5,7 @@ extends RefCounted
 const PATH := "user://building-plan.json"
 const BATCH := "user://building-demand.json"
 static var CHILDREN := {"footprints":PCGBuildingFootprint,"fused_sections":PCGBuildingFootprint,
-	"connectors":PCGSkybridgeConnector,"skybridges":PCGSkybridgeDefinition}
+	"connectors":PCGSkybridgeConnector,"skybridges":PCGSkybridgeDefinition,"ground_roads":PCGGroundRoad}
 const Design = preload("res://scripts/district/level_design.gd")
 
 static func fields(obj: Resource) -> Array:
@@ -19,7 +19,7 @@ static func encode(obj: Resource) -> Dictionary:
 	var data := {}
 	for key in fields(obj):
 		var v: Variant = obj.get(key)
-		if key in ["handles","map_data","roof"] and v.is_empty():
+		if key in ["handles","map_data","roof","custom_attachments","ground_roads"] and v.is_empty():
 			continue
 		if CHILDREN.has(key):
 			data[key] = []
@@ -43,10 +43,14 @@ static func decode(data: Variant, obj: Resource, depth := 0) -> bool:
 	var keys := fields(obj)
 	if obj is PCGBuildingPlan and data is Dictionary and not data.has("map_data"):
 		keys.erase("map_data")
+	if obj is PCGBuildingPlan and data is Dictionary and not data.has("ground_roads"):
+		keys.erase("ground_roads")
 	if obj is PCGBuildingFootprint and data is Dictionary and not data.has("handles"):
 		keys.erase("handles")
 	if obj is PCGBuildingFootprint and data is Dictionary and not data.has("roof"):
 		keys.erase("roof")
+	if obj is PCGBuildingFootprint and data is Dictionary and not data.has("custom_attachments"):
+		keys.erase("custom_attachments")
 	if depth>2 or not data is Dictionary or not data.has_all(keys) or data.size()!=keys.size():
 		return false
 	for key in keys:

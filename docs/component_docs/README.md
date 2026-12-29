@@ -24,6 +24,7 @@
 - `balcony_basic.md` — 小阳台
 - `double_door_canopy_basic.md` — 双门出口 · 带遮阳顶
 - `skybridge_basic.md` — 标准廊桥
+- [gate_industrial.md](gate_industrial.md) — 工业机库大门 · 自定义附着
 
 ### 核心系统
 - [plan_assets.md](plan_assets.md) — 原生方案、资产需求与固定版本回填
@@ -32,6 +33,10 @@
 - `building_workbench.md` — 建筑平面工作台
 - `building_generator.md` — 建筑生成器
 - [interior_templates.md](interior_templates.md) — 室内原型、线稿导入、楼层复用、外围复制与裁切
+- [interior_room_check.md](interior_room_check.md) — 房间门洞、通道朝向检查与受限补门
+- [wall_attach.md](wall_attach.md) — 自定义墙面附着、拖动手柄与数值编辑
+- [ground_road.md](ground_road.md) — 正式地面道路、影响预览与退让/重排
+- [slot_contracts.md](slot_contracts.md) — 槽位、需求、候选、绑定与 BuildingRecipe 闭环
 - `building_interior_generator.md` — 复合建筑内部结构生成器
 - `skybridge_system.md` — 廊桥连接系统
 - `pipeweaver.md` — PipeWeaver 管道工具

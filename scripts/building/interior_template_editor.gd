@@ -4,6 +4,7 @@ signal submitted(section_id: StringName,spec: Dictionary)
 const Templates = preload("res://scripts/building/interior_templates.gd")
 const Trace = preload("res://scripts/building/interior_template_trace.gd")
 const Routes = preload("res://scripts/building/interior_routes.gd")
+const RoomCheck = preload("res://scripts/building/interior_room_check.gd")
 const Editor = preload("res://scripts/building/interior_editor.gd")
 
 var library := OptionButton.new()
@@ -14,6 +15,8 @@ var tiling := CheckButton.new()
 var canvas := Control.new()
 var status := Label.new()
 var count := Label.new()
+var room_status := Label.new()
+var repair_button := Button.new()
 var dimensions := Label.new()
 var picker := FileDialog.new()
 var editor := Editor.new()
@@ -105,6 +108,14 @@ func _ready():
 	layout.add_child(canvas)
 	count.add_theme_color_override("font_color",Color("85e2d2"))
 	layout.add_child(count)
+	var room_row := _row(layout)
+	room_status.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	room_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	room_row.add_child(room_status)
+	repair_button.text = "自动补齐朝向通道的门洞"
+	repair_button.tooltip_text = "只修改现有隔墙；每次补门后重新求解，失败自动回滚。"
+	repair_button.pressed.connect(_repair_rooms)
+	room_row.add_child(repair_button)
 	status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	status.custom_minimum_size = Vector2(775,44)
 	layout.add_child(status)
@@ -254,6 +265,8 @@ func _refresh(_value: Variant = null):
 	result = Templates.fit(data,target,level,tiling.button_pressed,rotation.selected-1,pin)
 	var empty: bool = data.layout.get("walls",[]).is_empty() and data.layout.halls.is_empty() and data.layout.stairs.is_empty()
 	get_ok_button().disabled = result.error!="" or not source or empty
+	repair_button.disabled = true
+	room_status.text = "完成有效布局后检查房间门洞"
 	canvas.queue_redraw()
 	var use: String = target.interior_design.use if level>=0 else data.layout.use
 	dimensions.text = "%s · %.2f × %.2f m" % [Routes.USES[use],data.width_mm*.001,data.depth_mm*.001]
@@ -282,6 +295,40 @@ func _refresh(_value: Variant = null):
 	if stats.limit:
 		note += "已达每层上限，外围未铺满。"
 	_message(note+result.warning,stats.limit or result.warning!="" or scope.selected==1)
+	_refresh_rooms()
+
+func _refresh_rooms():
+	if result.is_empty() or result.get("error","")!="" or not result.has("room_check"):
+		return
+	var check: Dictionary = result.room_check
+	room_status.text = "房间 %d · 无门洞 %d · 门不朝通道 %d" % [check.rooms_total,check.missing_doors.size(),check.off_hall_doors.size()]
+	if not check.messages.is_empty():
+		room_status.text += " · "+check.messages[0]
+	room_status.add_theme_color_override("font_color",Color("85e2d2") if check.ok else Color("ffbd8f"))
+	repair_button.disabled = not source or check.repair_points.is_empty()
+	repair_button.tooltip_text = "没有可安全补门的墙面，请手动调整布局。" if check.repair_points.is_empty() and not check.ok else "只修改现有隔墙；每次补门后重新求解，失败自动回滚。"
+
+func _repair_rooms():
+	if not source or result.is_empty() or result.get("error","")!="":
+		return
+	var level := scope.selected-2 if scope.selected>=2 else -1
+	var preview := source.duplicate(true) as PCGBuildingFootprint
+	if scope.selected==1:
+		preview.interior_design.erase("levels")
+	preview.interior_design = result.spec.duplicate(true)
+	var repaired := RoomCheck.repair(preview,level)
+	if repaired.get("repaired",0)<=0:
+		_message("未找到可合法补门的位置，已保留当前预览；请手动调整墙线或通道。",true)
+		return
+	result.spec = repaired.spec
+	preview.interior_design = result.spec.duplicate(true)
+	var solved := Routes.solve(preview)
+	result.plan = solved if level<0 else solved.levels[level]
+	result.room_check = repaired.room_check if level<0 else RoomCheck.inspect_plan(preview,solved.levels[level])
+	result.warning = solved.warning
+	canvas.queue_redraw()
+	_refresh_rooms()
+	_message("已补 %d 处门洞；仍需人工复核 %d 处无门、%d 处朝向问题。" % [repaired.repaired,result.room_check.missing_doors.size(),result.room_check.off_hall_doors.size()],not result.room_check.ok)
 
 func _submit():
 	if source and not get_ok_button().disabled:

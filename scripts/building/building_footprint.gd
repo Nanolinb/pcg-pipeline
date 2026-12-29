@@ -11,6 +11,7 @@ const Contour = preload("res://scripts/building/footprint_curve.gd")
 @export_range(2.0, 24.0, 0.05) var floor_height: float = 2.6
 @export var seed: int = 1
 @export var interior_design: Dictionary = {"use":"housing","stairs":[],"halls":[]}
+@export var custom_attachments: Array = []
 @export var wall_color := Color("bca78c")
 @export var wall_material_id: StringName = &"building/wall/default"
 @export var window_component_id: StringName = &"window_basic"
@@ -85,6 +86,7 @@ func resolve_attic_ports(ports:Array,owner=null):
 
 func validation_errors() -> PackedStringArray:
 	var errors := PackedStringArray()
+	errors.append_array(preload("res://scripts/building/wall_attach.gd").validation_errors(self))
 	var problem := preload("res://scripts/building/roof.gd").constraints(self)
 	if problem!="":
 		errors.append(problem)
@@ -160,6 +162,7 @@ func semantic_data() -> Dictionary:
 		"seed": seed,
 		"wall_material_id": String(wall_material_id),
 		"interior_design": interior_design.duplicate(true),
+		"custom_attachments": custom_attachments.duplicate(true),
 		"use_double_entrance": use_double_entrance,
 		"wall_panel_width": wall_panel_width,
 		"wall_panels_fused": wall_panels_fused,

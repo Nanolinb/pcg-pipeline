@@ -1,6 +1,7 @@
 extends RefCounted
 
 const Routes = preload("res://scripts/building/interior_routes.gd")
+const RoomCheck = preload("res://scripts/building/interior_room_check.gd")
 const LIBRARY = "user://interior-templates"
 const FORMAT = "pcg-interior/1"
 
@@ -188,8 +189,9 @@ static func fit(data: Dictionary,f: PCGBuildingFootprint,level := -1,repeat := t
 		solved = Routes.solve(preview)
 	if solved.error!="":
 		return {"error":solved.error+"，可关闭外围复制再试"}
+	var room_check := RoomCheck.inspect_solution(preview,solved) if level<0 else RoomCheck.inspect_plan(preview,solved.levels[level])
 	return {"error":"","spec":design,"core":frame*placement.core,"turn":placement.turn,"stats":stats,
-		"plan":solved if level<0 else solved.levels[level],"warning":solved.warning}
+		"plan":solved if level<0 else solved.levels[level],"warning":solved.warning,"room_check":room_check}
 
 # Connect aligned strips across a module seam only if the *whole* corridor
 # still fits, including recesses and any floor-specific overrides.
