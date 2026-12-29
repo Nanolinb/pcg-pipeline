@@ -322,7 +322,7 @@ func handle(event: InputEvent) -> bool:
 func paint():
 	var poly := section.normalized_polygon()
 	var shapes := [poly]
-	shapes.append_array(Geometry2D.offset_polygon(poly,-Routes.INSET,Geometry2D.JOIN_MITER))
+	shapes.append_array(FootprintGeometryOps.wall_rooms(poly,Routes.INSET))
 	for shape in shapes:
 		var path := PackedVector2Array()
 		for point in shape:

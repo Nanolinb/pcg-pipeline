@@ -222,7 +222,7 @@ static func _join_halls(f: PCGBuildingFootprint,halls: Array,width: float):
 # The final solver clips full wall thickness and rejects obstructed landings.
 static func _tile(poly: PackedVector2Array,size: Vector2,tf: Transform2D,core: Dictionary,layout: Dictionary,width: float,stats: Dictionary):
 	var bounds := FootprintGeometryOps.polygon_bounds(poly)
-	var rooms := Geometry2D.offset_polygon(poly,-Routes.INSET,Geometry2D.JOIN_MITER)
+	var rooms := FootprintGeometryOps.wall_rooms(poly,Routes.INSET)
 	var aisles := Geometry2D.offset_polygon(poly,-Routes.INSET-Routes.ROUTE_CLEARANCE-width*.5-.002,Geometry2D.JOIN_MITER)
 	var offsets := []
 	for x in range(maxi(-32,floori(bounds.position.x/size.x)),mini(33,ceili(bounds.end.x/size.x))):

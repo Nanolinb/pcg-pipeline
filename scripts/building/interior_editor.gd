@@ -212,7 +212,7 @@ func _draw_map():
 		var y := canvas.size.y*.5+i*pitch*zoom
 		canvas.draw_line(Vector2(0,y),Vector2(canvas.size.x,y),Color("ffffff13"))
 	if draw_mode=="halls":
-		for skin in Geometry2D.offset_polygon(polygon,-Routes.INSET,Geometry2D.JOIN_MITER):
+		for skin in FootprintGeometryOps.wall_rooms(polygon,Routes.INSET):
 			var outline := _map_points(skin)
 			outline.append(outline[0])
 			canvas.draw_polyline(outline,Color("8fa9b7"),1.5,true)

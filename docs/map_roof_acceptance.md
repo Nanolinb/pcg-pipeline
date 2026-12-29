@@ -1,6 +1,14 @@
 # 顶视图地图导入与屋顶结构
 
-2026-12-24 · Godot 4.6.2 · Apple M3 Pro · 独立分支 `codex/district-workbench`
+2026-12-29 · Godot 4.6.2 · Apple M3 Pro · 独立分支 `codex/district-workbench`
+
+## 本轮试用 · 双院工坊与无梯位小楼
+
+1. 打开「导入地图 → 本地地图 / 图片」并选择 [courtyards.geojson](https://github.com/Nanolinb/pcg-pipeline/blob/codex/district-workbench/assets/map_samples/courtyards.geojson)。示例包含双院工坊、拱顶沿街仓库、门卫室和办公楼。建议在空方案试用，确认替换会改变当前方案。
+2. 选择住宅街区作为缺失数据的参考。右侧出现「无梯位时按单层估算」，只影响缺少层数和高度依据且自动梯无解的新增楼栋。橙点表示门卫室。关闭勾选可查看采用样本层数的结果。若有确切数据，在源文件填写 levels、eave_height 或 height。
+3. 双院工坊的两处内院边界错开 5 mm。拆分楼翼、修改一翼层高、保存重开并重组。外轮廓未改动时保留原边编号和整栋参数，已改的楼翼继续使用当前值。实际房间断开的窄颈和极尖转角仍会标注待核对。
+
+![双院样例导入预览](screenshots/map-courtyards.png)
 
 ## 从六栋样例开始
 
@@ -31,7 +39,11 @@
 
 ### 真实地图与图片
 
-- 2026-12-24，波士顿 WGS84 经度 −71.063、纬度 42.358，320 × 320 m。[Overture Maps 署名](https://docs.overturemaps.org/attribution/)及数据版本 2026-12-16.0。两次查询的建筑与闭合街区相同。74 个要素、34 条地面路段、1 个闭合块。Godot 实际提交 63 栋，10 栋内缩 0.18 m 后轮廓分裂或顶点不匹配，1 栋需核对内院边界和标高。待核对项不进入需求。工程未附带原始在线数据。
+- 2026-12-29 复查同一波士顿范围，Overture 版本仍为 2026-12-16.0。新建住宅参考方案中 74 栋全部实际生成，76 组内墙和碰撞体，两栋缺高度小楼按单层推算，生成器楼梯提示为零。尚未进行逐栋人工通关。
+- 用 4336b24 的读取器和本次相同数据生成旧版方案。增量新增 11 栋，改动 0 栋，遗留待核对记录 11 → 0，再导一次方案摘要不变。旧方案仍有一栋 map_d8b051982ed5dc62 保留三层且放不下楼梯。需要在室内模式复核，按实际资料修改层数或占地。
+- 同样的 74 栋、关闭新单层建议时，屋顶晾衣架搜索优化前后对比 35913 个组件的类型、挂点、变换和显隐，逐栋摘要一致。该组含 OCR 的无界面专项耗时 73.06 → 16.34 秒。最终开启单层建议且加上旧案升级校验后，整套专项 16.35 秒，覆盖 368 项。此处计时包含图纸和其他测试，未包含网络请求。
+
+- 2026-12-24 基线，波士顿 WGS84 经度 −71.063、纬度 42.358，320 × 320 m。[Overture Maps 署名](https://docs.overturemaps.org/attribution/)及数据版本 2026-12-16.0。两次查询的建筑与闭合街区相同。74 个要素、34 条地面路段、1 个闭合块。Godot 实际提交 63 栋，10 栋内缩 0.18 m 后轮廓分裂或顶点不匹配，1 栋需核对内院边界和标高。待核对项不进入需求。工程未附带原始在线数据。
 - 合成图纸宽 500 m，目标 3 栋、漏检 0、误检 0。边缘截断 1 栋默认排除，另作 1 次手动改点。四类标注通过注入识别结果检查数值归属。
 - [原生工作台截图](screenshots/map-import.png)目标 4 栋。取色一次，漏检 0、误检 0、改点 0。macOS Vision 返回 4 条低可信楼层读数，确认前不采用，确认后归属错误 0。上述样本量不足以推断任意地图识别率。
 
@@ -52,6 +64,7 @@ uv run --python 3.12 tools/test_district_mcp.py
 uv run tools/test_map_query.py
 swift tools/map_labels.swift docs/screenshots/map-import.png "$work/ocr.json"
 uv run tools/map_query.py "$work/area.json" -71.063 42.358 320 320
+# 若另有同一数据在旧代码导出的 63 栋存档，设置 PCG_LEGACY 指向该 JSON 以追加升级校验。
 PCG_MAP_FIXTURE="$work/area.json" PCG_OCR_LABELS="$work/ocr.json" "$G" --headless -s scripts/tests/run_map_acceptance.gd
 ```
 
@@ -63,17 +76,17 @@ PCG_MAP_FIXTURE="$work/area.json" PCG_OCR_LABELS="$work/ocr.json" "$G" --headles
 PCG_BENCH_N=500 /usr/bin/time -l /Applications/Godot.app/Contents/MacOS/Godot --headless -s scripts/tests/run_map_benchmark.gd
 ```
 
-## 性能
+## 性能 · 2026-12-29
 
 样本由 12 × 10 m 单层拱顶仓库组成，间距一致。改一栋为两层并检查最后一栋节点复用。图形窗口为 1440 × 900。计时包含原生方案提交，不包括网络下载、图片 OCR 和外部美术制作。旋转相机预热 6 帧后测 20 帧，单轮数据仅用于回归参考。100 栋起，180 m 外隐藏室内和标准附着显示，仅影响远景显示。首次应用为同步操作，大街区会短暂阻塞窗口。
 
 | 栋数 | 解析 ms | 草稿 ms | 首次提交 ms | 增量比对 ms | 更新提交 ms | 中位帧时 ms | P95 ms | 峰值 RSS MiB |
 |---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| 10 | 0.24 | 0.47 | 40.77 | 1.42 | 12.29 | 8.35 | 14.71 | 405 |
-| 100 | 1.77 | 4.01 | 406.95 | 11.67 | 40.22 | 7.27 | 14.41 | 582 |
-| 500 | 8.48 | 26.01 | 2285.77 | 62.75 | 192.25 | 22.67 | 23.70 | 1386 |
+| 10 | 0.20 | 0.50 | 36.46 | 1.36 | 11.38 | 7.62 | 11.55 | 407 |
+| 100 | 1.65 | 4.49 | 369.56 | 11.40 | 37.54 | 9.41 | 11.32 | 585 |
+| 500 | 8.03 | 27.84 | 2117.58 | 62.58 | 183.44 | 21.22 | 22.93 | 1383 |
 
-本轮去除重复试建前，同一 500 栋样例首次提交 4223.53 ms、更新 268.50 ms。复用试建网格后首次提交约缩短 46%。峰值 RSS 从 1383 MiB 到 1386 MiB。真实波士顿样区与 OCR 的整套无界面专项共耗时 40.49 秒，包含其余验收用例，不是该街区的独立生成时间。
+12 月 24 日复用试建网格后，500 栋首次提交为 2285.77 ms，更新一栋 192.25 ms。本轮实测为 2117.58 ms 和 183.44 ms。该仓库样例使用拱顶，不会触发平顶晾衣架放置，单轮波动不作为该算法的性能结论。
 
 ## 回归日志摘录
 
@@ -113,9 +126,12 @@ MAP_IMPORT: PASS checks=100
 PHYSICS attic probes=75 blocked=0
 PHYSICS straight probes=42 blocked=0
 PHYSICS return probes=78 blocked=0
-MAP_ACCEPTANCE: PASS checks=283 failed=0
+MAP_ACCEPTANCE: PASS checks=355 failed=0
 DISTRICT_MCP: PASS
 MAP_QUERY: PASS
-With local map and OCR fixtures
-MAP_ACCEPTANCE: PASS checks=292 failed=0
+With local map, legacy plan and OCR fixtures
+SAMPLE accepted=74 pending=0
+BUILD sections=76 inner_walls=76 collisions=76 buildings_with_route_warnings=0
+MIGRATION old=63 added=11 updated=0 pending=0
+MAP_ACCEPTANCE: PASS checks=368 failed=0
 ```

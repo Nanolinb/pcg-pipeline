@@ -14,6 +14,7 @@ var pending := []
 var errors := PackedStringArray()
 var source := ""
 var local := false
+var prefer_single_storey := true
 
 static func pair(v) -> bool:
 	return v is Array and v.size()>=2 and (v[0] is float or v[0] is int) and (v[1] is float or v[1] is int) and is_finite(v[0]) and is_finite(v[1])
@@ -168,9 +169,7 @@ func footprint(row:Dictionary, sample:int):
 	return f
 
 static func shell_fits(f) -> bool:
-	var polygon:PackedVector2Array = f.normalized_polygon()
-	var inner := Geometry2D.offset_polygon(polygon,-.18,Geometry2D.JOIN_MITER)
-	return inner.size()==1 and inner[0].size()==polygon.size() and absf(PCGBuildingFootprint.signed_area(inner[0]))>=.05
+	return not FootprintGeometryOps.wall_rooms(f.normalized_polygon(),PCGBuildingInteriorGenerator.WALL_THICKNESS).is_empty()
 
 func prepare(plan:PCGBuildingPlan, append:bool, sample:int, update:=false) -> Dictionary:
 	var next := plan.duplicate(true) as PCGBuildingPlan if append else PCGBuildingPlan.new()
@@ -185,6 +184,7 @@ func prepare(plan:PCGBuildingPlan, append:bool, sample:int, update:=false) -> Di
 			d.pending.append(item)
 	var added := 0
 	var updated := 0
+	var compact := {}
 	store_ranges(d)
 	var barriers := constraints(next)
 	for row in rows:
@@ -199,7 +199,7 @@ func prepare(plan:PCGBuildingPlan, append:bool, sample:int, update:=false) -> Di
 			if reason=="":
 				for wing in f.fused_sections if f.is_fused() else [f]:
 					if not shell_fits(wing):
-						reason = "内墙退入 0.18 m 后轮廓分裂或顶点不匹配，请检查窄边和凹角"
+						reason = "内墙退入 0.18 m 后不连续或转角相交，请检查窄边和凹角"
 						break
 		if reason!="":
 			issues.append(row.key+" · "+reason)
@@ -221,6 +221,7 @@ func prepare(plan:PCGBuildingPlan, append:bool, sample:int, update:=false) -> Di
 				continue
 			if merge_row(next,current,f,row,d.sources[String(f.id)],issues,barriers):
 				updated += 1
+				resolve_pending(d.pending,row)
 			continue
 		if update and not current:
 			var matches := []
@@ -234,12 +235,39 @@ func prepare(plan:PCGBuildingPlan, append:bool, sample:int, update:=false) -> Di
 		if current or d.sources.has(String(f.id)):
 			issues.append(row.key+" · 已有来源，跳过")
 			continue
+		# Only new buildings without measured floor count or overall height
+		# can use a one-storey estimate. Existing manual layouts stay intact.
+		var props:Dictionary = row.props
+		var measured := false
+		for key in ["building:levels","levels","num_floors","height","eave_height"]:
+			if props.has(key) and number(props[key])>0:
+				measured = true
+				break
+		if f.floors>1 and not f.is_fused() and not measured and not preload("res://scripts/building/roof.gd").attic(f):
+			var routes := preload("res://scripts/building/interior_routes.gd").solve(f)
+			if routes.error=="" and routes.warning!="":
+				if prefer_single_storey: f.floors = 1
+				compact[row.key] = f.floors
+				issues.append(row.key+(" · 无高度资料且放不下楼梯，暂按单层" if prefer_single_storey else " · 保留样本层数，楼梯需手动处理"))
 		d.sources[String(f.id)] = {"key":row.key,"source":source,"properties":row.props,"geometry":row.rings,
 			"baseline":values(f),"sample":f.interior_design.use,"version":1,"seed":f.seed,
 			"sample_values":DEFAULTS[USES.find(f.interior_design.use)].duplicate(),"inferred":row.get("estimate",false)}
+		if compact.has(row.key):
+			d.sources[String(f.id)].initial_floor_estimate = "single_no_stair" if prefer_single_storey else "sample_no_stair"
 		next.footprints.append(f)
+		resolve_pending(d.pending,row)
 		added += 1
-	return {"plan":next,"issues":issues,"added":added,"updated":updated}
+	return {"plan":next,"issues":issues,"added":added,"updated":updated,"compact":compact}
+
+# An old failed import may now pass with the exact same source data. Never
+# dismiss another provider's issue or a different shape sharing this ID.
+func resolve_pending(items:Array,row:Dictionary):
+	for i in range(items.size()-1,-1,-1):
+		var item = items[i]
+		if item is Dictionary and item.get("key")==row.key and item.get("source")==source \
+				and item.get("geometry")==row.rings and item.get("properties")==row.props \
+				and item.get("reason")!="重复来源编号":
+			items.remove_at(i)
 
 static func values(f) -> Dictionary:
 	return {"roof":f.roof.duplicate(true),"floors":f.floors,"floor_height":f.floor_height,"use":f.interior_design.use,

@@ -9,8 +9,17 @@ static func divide(f:PCGBuildingFootprint,hole:PackedVector2Array) -> bool:
 static func divide_all(f:PCGBuildingFootprint,holes:Array) -> bool:
 	if holes.is_empty() or holes[0].size()<3:
 		return false
+	# First keep the existing wing boundaries. A slightly rotated yard may
+	# leave a tiny spike at a tangent cut. Try cutting through its interior.
+	var angle := (Vector2(holes[0][1])-Vector2(holes[0][0])).angle()
+	if _divide_bands(f,holes,angle,false): return true
+	for axis in [angle,angle+PI*.5,0.,PI*.5]:
+		if _divide_bands(f,holes,axis,true): return true
+	return false
+
+static func _divide_bands(f:PCGBuildingFootprint,holes:Array,angle:float,middle:bool) -> bool:
 	var outer := f.normalized_polygon()
-	var frame := Transform2D((holes[0][1]-holes[0][0]).angle(),holes[0][0])
+	var frame := Transform2D(angle,holes[0][0])
 	var local := frame.affine_inverse()*outer
 	var bounds := Ops.polygon_bounds(local).grow(1.)
 	var heights := [bounds.position.y,bounds.end.y]
@@ -26,7 +35,7 @@ static func divide_all(f:PCGBuildingFootprint,holes:Array) -> bool:
 		yards.append(yard)
 		expected -= absf(PCGBuildingFootprint.signed_area(hole))
 		var opening := Ops.polygon_bounds(yard)
-		for y in [opening.position.y,opening.end.y]:
+		for y in [opening.get_center().y] if middle else [opening.position.y,opening.end.y]:
 			if not heights.has(y): heights.append(y)
 	heights.sort()
 	var pieces := []
@@ -49,7 +58,7 @@ static func divide_all(f:PCGBuildingFootprint,holes:Array) -> bool:
 			wing.id = "%s_w%d" % [f.id,pieces.size()+1]
 			wing.polygon = frame*part
 			wing.polygon = wing.normalized_polygon()
-			if not wing.validation_errors().is_empty(): return false
+			if not wing.validation_errors().is_empty() or Ops.wall_rooms(wing.polygon,PCGBuildingInteriorGenerator.WALL_THICKNESS).is_empty(): return false
 			pieces.append(wing)
 			area += PCGBuildingFootprint.signed_area(wing.polygon)
 	if pieces.size()<2 or absf(area-expected)>maxf(.01,expected*.0001): return false
@@ -85,7 +94,14 @@ static func outline(wings:Array,expected:int) -> PackedVector2Array:
 
 # Detach and rejoin the same sections without regenerating their manual data.
 # Convert each bridge attachment to a local edge, then back by position.
+static func wing_shapes(wings:Array) -> Array:
+	var result := []
+	for wing in wings:
+		result.append(PCGEditCommand.normalize_value(Array(wing.normalized_polygon())))
+	return result
+
 static func convert_wings(plan,id:StringName) -> Dictionary:
+	const Doc = preload("res://scripts/building/plan_document.gd")
 	var next = plan.duplicate(true)
 	var d:Dictionary = next.map_data
 	var sources:Dictionary = d.get("sources",{})
@@ -110,6 +126,12 @@ static func convert_wings(plan,id:StringName) -> Dictionary:
 					moved = true
 					break
 			if not moved: return {"error":"廊桥端点无法映射，保留整栋"}
+		# Preserve parent-specific metadata even across a save while detached.
+		# The live wings (not copies of their old designs) remain authoritative.
+		var parent_data := Doc.encode(item)
+		parent_data.fused_sections = []
+		record.parent_data = parent_data
+		record.wing_shapes = wing_shapes(item.fused_sections)
 		record.detached = ids
 		var start:int = next.footprints.find(item)
 		next.footprints.remove_at(start)
@@ -127,11 +149,21 @@ static func convert_wings(plan,id:StringName) -> Dictionary:
 		var shell := outline(wings,record.geometry.size()-1)
 		if shell.is_empty(): return {"error":"楼翼断开或院界改变，保留分翼"}
 		var parent := PCGBuildingFootprint.new()
+		if record.has("parent_data"):
+			if not Doc.decode(record.parent_data,parent) or parent.is_fused() or String(parent.id)!=key:
+				return {"error":"内院整栋记录损坏，保留分翼"}
+			# Union can change the starting edge and discard collinear edit nodes.
+			if record.get("wing_shapes",[])==wing_shapes(wings):
+				shell = parent.normalized_polygon()
 		parent.id = key
 		parent.polygon = shell
 		parent.fused_sections = wings
 		parent.fused_floor_offsets.resize(wings.size())
-		reindex(parent)
+		var keep_offsets := parent.fused_floor_offsets.size()==wings.size() and record.has("parent_data")
+		for i in wings.size():
+			if wings[i].floors+parent.fused_floor_offsets[i]!=parent.floors:
+				keep_offsets = false
+		if not keep_offsets: reindex(parent)
 		for wing in wings:
 			for port in next.connectors_for_building(wing.id):
 				var world:Vector3 = port.anchor(wing).position
@@ -151,6 +183,8 @@ static func convert_wings(plan,id:StringName) -> Dictionary:
 		for wing in wings: next.footprints.erase(wing)
 		next.footprints.insert(mini(start,next.footprints.size()),parent)
 		record.erase("detached")
+		record.erase("wing_shapes")
+		record.erase("parent_data")
 		return {"error":"","plan":next,"id":parent.id}
 	return {"error":"请选择已拆分的内院楼翼"}
 

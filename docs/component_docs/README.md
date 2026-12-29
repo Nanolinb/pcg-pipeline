@@ -42,3 +42,4 @@
 - [map_import.md](map_import.md) — 在线与离线地图、校准、内院分翼、用地限制和增量更新
 - [roof.md](roof.md) — 参数化屋顶、混合分区、阁楼净空和廊桥入口
 - [八阶段验收与实机用法](../map_roof_acceptance.md)
+- [双院工坊与小楼估算示例](../../assets/map_samples/courtyards.geojson) · [操作截图](../screenshots/map-courtyards.png)

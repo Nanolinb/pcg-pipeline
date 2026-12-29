@@ -147,7 +147,7 @@ static func wall_path(f,a: Vector2,b: Vector2) -> Dictionary:
 		return {}
 	var axis := (b-a).normalized()
 	var probe := PackedVector2Array([a-axis*(SNAP+.01),b+axis*(SNAP+.01)])
-	for room in Geometry2D.offset_polygon(f.normalized_polygon(),-INSET,Geometry2D.JOIN_MITER):
+	for room in FootprintGeometryOps.wall_rooms(f.normalized_polygon(),INSET):
 		for segment in Geometry2D.intersect_polyline_with_polygon(probe,room):
 			var first: Vector2 = segment[0]
 			var last: Vector2 = segment[-1]

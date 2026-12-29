@@ -10,6 +10,7 @@ var revision := ""
 var result := {}
 var import_mode := OptionButton.new()
 var policy := OptionButton.new()
+var compact := CheckBox.new()
 var sample_confirmed := false
 var sample := OptionButton.new()
 var preview := Control.new()
@@ -94,6 +95,13 @@ func open(editor):
 	policy.item_selected.connect(func(_i): grow(false))
 	notice.add_theme_color_override("font_color",Color("8ee9d0"))
 	notice.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	compact.button_pressed = src.prefer_single_storey
+	compact.tooltip_text = "只影响未提供层数、檐高或总高且自动梯无解的新楼。关闭后保留样本推算的层数。"
+	compact.hide()
+	sidebar.add_child(compact)
+	compact.toggled.connect(func(enabled):
+		src.prefer_single_storey = enabled
+		refresh())
 	sidebar.add_child(notice)
 	button("预估资产变化",preview_demand)
 	button("仅保存生长区、禁建区与策略",save_ranges)
@@ -146,6 +154,7 @@ func load_data(data,tag:String,from_photo:=false):
 		row.label = str(row.props.get("name",row.key)).left(18)
 	fit()
 	if issue!="":
+		compact.hide()
 		result.clear()
 		notice.text = issue
 		issues.text = ""
@@ -184,6 +193,8 @@ func select_all(value:bool):
 func refresh():
 	result = src.prepare(ui.plan,import_mode.selected!=1,sample.selected,import_mode.selected==2)
 	result.plan.map_data.policy = policy.selected
+	compact.visible = not result.compact.is_empty()
+	compact.text = "无梯位时按单层估算 · %d 栋" % result.compact.size()
 	notice.text = "新增 %d · 更新 %d · 提示 %d\n确认后共 %d 栋" % [result.added,result.updated,result.issues.size(),result.plan.footprints.size()]
 	issues.text = ("地面道路线两侧各 3.5 m 预留，仅约束推测与移动。\n" if not region.roads.is_empty() else "")+"点击建筑选取或排除，滚轮缩放，右键平移。连续圈选可合并，Shift 排除。\n\n"+"\n".join(result.issues)
 	get_ok_button().disabled = result.added+result.updated==0
@@ -317,7 +328,8 @@ func _draw_map(canvas:Control):
 		var f = src.footprint(row,sample.selected)
 		var valid:bool = f!=null and f.validation_errors().is_empty() and (f.is_fused() or src.shell_fits(f))
 		var tone := Color("6adeca") if row.selected else Color("71818c")
-		if row.get("estimate",false):
+		var inferred:bool = result.get("compact",{}).has(row.key)
+		if row.get("estimate",false) or inferred:
 			tone = Color("ffbb69") if row.selected else Color("b09163")
 		if not valid:
 			tone = Color("ffb070")
@@ -333,8 +345,11 @@ func _draw_map(canvas:Control):
 			var rect := Rect2(poly[0],Vector2.ZERO)
 			for v in poly:
 				rect = rect.expand(v)
+			if inferred:
+				canvas.draw_circle(rect.get_center(),3.,tone)
 			if rect.size.x>82 and rect.size.y>40:
 				var caption:String = ("  %dF" % f.floors if valid else " 待核对") if row.selected else " 排除"
+				if inferred: caption = "  估 %dF" % result.compact[row.key]
 				canvas.draw_string(ThemeDB.fallback_font,rect.position+Vector2(8,23),row.label+caption,HORIZONTAL_ALIGNMENT_LEFT,rect.size.x-12,15,Color.WHITE)
 	if canvas==preview: photo.draw_handles(canvas,tf)
 	region.draw(canvas,Transform2D(Vector2(k,0),Vector2(0,k),o))

@@ -96,7 +96,7 @@ func build(section_resources: Array) -> Dictionary:
 		if routes.error!="":
 			continue
 		var polygon := section.normalized_polygon()
-		var slab_parts := Geometry2D.offset_polygon(polygon, -WALL_THICKNESS, Geometry2D.JOIN_MITER)
+		var slab_parts := FootprintGeometryOps.wall_rooms(polygon,WALL_THICKNESS)
 		for part_index in slab_parts.size():
 			var slab_polygon: PackedVector2Array = slab_parts[part_index]
 			if absf(PCGBuildingFootprint.signed_area(slab_polygon)) < 0.02:
@@ -458,7 +458,7 @@ func shared_passages(section: PCGBuildingFootprint,sections: Array) -> Array:
 		if not _largest_intersection(poly,other_poly).is_empty():
 			# Clip each wall to the other room's clear interior. Parallel
 			# perimeter walls must stay closed even on an aligned overlap.
-			for room in Geometry2D.offset_polygon(other_poly,-WALL_THICKNESS,Geometry2D.JOIN_MITER):
+			for room in FootprintGeometryOps.wall_rooms(other_poly,WALL_THICKNESS):
 				for i in poly.size():
 					var a := poly[i]
 					var b := poly[(i+1)%poly.size()]

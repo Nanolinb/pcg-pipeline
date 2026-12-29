@@ -705,18 +705,32 @@ func _roof_drying_transform(polygon: PackedVector2Array, definition: PCGBuilding
 	for rotation in [0.0, PI * 0.5]:
 		var basis := Basis(Vector3.UP, rotation)
 		var local_bounds := _component_bounds(definition, Transform3D(basis, Vector3.ZERO), Vector3.ONE, base_elevation)
+		# All candidates in this orientation have the same vertical range.
+		# Keep every potential contact (including tall facade decorations).
+		var y := height + definition.size.y * .5 + .06
+		var band := _component_bounds(definition,Transform3D(basis,Vector3(0,y,0)),Vector3.ONE,base_elevation).grow(.04)
+		var blockers: Array[AABB] = []
+		for record in occupied:
+			var box: AABB = record.bounds
+			if box.position.y <= band.end.y and box.end.y >= band.position.y:
+				blockers.append(box)
 		for usable in usable_parts:
-			var bounds := Rect2(usable[0], Vector2.ZERO)
-			for point in usable:
-				bounds = bounds.expand(point)
-			var candidates: Array[Vector2] = [_roof_anchor(usable), roof_point]
-			var steps := Vector2(0.45, 0.45)
-			var count_x := int(ceil(bounds.size.x / steps.x))
-			var count_y := int(ceil(bounds.size.y / steps.y))
-			for ix in count_x + 1:
-				for iy in count_y + 1:
-					candidates.append(bounds.position + Vector2(minf(ix * steps.x, bounds.size.x), minf(iy * steps.y, bounds.size.y)))
-			for point in candidates:
+			var bounds := FootprintGeometryOps.polygon_bounds(usable)
+			var anchors := [_roof_anchor(usable),roof_point]
+			const GRID := Vector2(.45,.45)
+			var nx := ceili(bounds.size.x / GRID.x)+1
+			var ny := ceili(bounds.size.y / GRID.y)+1
+			# Stream the original x-major grid, preserving equal-score tie order.
+			for i in range(-2,nx*ny):
+				var point:Vector2
+				if i<0:
+					point = anchors[i+2]
+				else:
+					@warning_ignore("integer_division")
+					var ix := i / ny
+					point = bounds.position + Vector2(minf(ix*GRID.x,bounds.size.x),minf((i%ny)*GRID.y,bounds.size.y))
+				var score := point.distance_squared_to(roof_point)
+				if score<=best_score: continue
 				var rect := PackedVector2Array([
 					point + Vector2(local_bounds.position.x, local_bounds.position.z),
 					point + Vector2(local_bounds.end.x, local_bounds.position.z),
@@ -725,17 +739,14 @@ func _roof_drying_transform(polygon: PackedVector2Array, definition: PCGBuilding
 				])
 				if not _rect_inside_polygon(rect, usable):
 					continue
-				var transform := Transform3D(basis, Vector3(point.x, height + definition.size.y * 0.5 + 0.06, point.y))
-				var component_bounds := _component_bounds(definition, transform, Vector3.ONE, base_elevation)
+				var transform := Transform3D(basis, Vector3(point.x,y,point.y))
+				var placement := _component_bounds(definition,transform,Vector3.ONE,base_elevation).grow(.04)
 				var conflict := false
-				for record in occupied:
-					if component_bounds.grow(0.04).intersects(record["bounds"]):
+				for box in blockers:
+					if placement.intersects(box):
 						conflict = true
 						break
-				if conflict:
-					continue
-				var score := point.distance_squared_to(roof_point)
-				if score > best_score:
+				if not conflict:
 					best_score = score
 					best = transform
 	if best_score == -INF:

@@ -137,14 +137,10 @@ static func extrude(polygon: PackedVector2Array, height: float, openings: Array 
 	return MeshBuildUtil.mesh(vertices, normals, uvs, indices, colors)
 
 static func thick_shell(polygon: PackedVector2Array, height: float, thickness: float, openings: Array = []) -> Dictionary:
-	var inner_parts := Geometry2D.offset_polygon(polygon, -thickness, Geometry2D.JOIN_MITER)
-	if thickness <= 0.0 or inner_parts.size() != 1:
-		return {"errors": PackedStringArray(["当前轮廓无法生成连续内墙；请增加建筑局部宽度。"])}
-	var inner: PackedVector2Array = inner_parts[0]
-	if inner.size() != polygon.size() or absf(PCGBuildingFootprint.signed_area(inner)) < 0.05:
-		return {"errors": PackedStringArray(["当前轮廓的内墙转角或净空过于复杂，无法保持连续厚墙。"])}
-	if PCGBuildingFootprint.signed_area(inner) < 0.0:
-		inner.reverse()
+	var rooms := FootprintGeometryOps.wall_rooms(polygon,thickness)
+	if rooms.is_empty():
+		return {"errors": PackedStringArray(["当前轮廓无法生成连续内墙，请检查狭窄凹角与局部宽度。"])}
+	var inner := rooms[0]
 	var outer_uv2 := PackedVector2Array()
 	var inner_uv2 := PackedVector2Array()
 	var outer := GeometryBuffers.new()
@@ -160,8 +156,8 @@ static func thick_shell(polygon: PackedVector2Array, height: float, thickness: f
 		var next := (index + 1) % polygon.size()
 		var a := polygon[index]
 		var b := polygon[next]
-		var inner_a := _nearest_vertex(inner, a)
-		var inner_b := _nearest_vertex(inner, b)
+		var inner_a := inner[index]
+		var inner_b := inner[next]
 		var edge := b - a
 		var length := edge.length()
 		if length <= 0.0001:
@@ -384,16 +380,6 @@ static func _wall_point(base: Vector3, dir: Vector3, s: float, y: float) -> Vect
 
 static func _position_key(point: Vector3) -> String:
 	return "%.5f|%.5f|%.5f" % [point.x, point.y, point.z]
-
-static func _nearest_vertex(polygon: PackedVector2Array, point: Vector2) -> Vector2:
-	var nearest := polygon[0]
-	var distance := nearest.distance_squared_to(point)
-	for index in range(1, polygon.size()):
-		var candidate := polygon[index].distance_squared_to(point)
-		if candidate < distance:
-			distance = candidate
-			nearest = polygon[index]
-	return nearest
 
 # 生成内凹洞道的五个内表面（地面、顶、左右侧、背板），与墙面条带共享棱边，保持封闭。
 static func _add_tunnel(vertices: PackedVector3Array, normals: PackedVector3Array,

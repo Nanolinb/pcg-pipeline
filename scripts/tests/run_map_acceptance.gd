@@ -25,6 +25,7 @@ func run():
 	root.add_child(ui)
 	await process_frame
 	courtyards()
+	await wall_insets()
 	stairs()
 	regions()
 	images()
@@ -140,6 +141,19 @@ func regions():
 	panel.add_child(q)
 	q.setup(panel)
 	q.cache_path = temp+".geojson"
+	var tiny := feature("shed",rect(0,0,2.4,2.8),{})
+	var measured := feature("known",rect(6,0,2.4,2.8),{"levels":4})
+	var tall := feature("height",rect(12,0,2.4,2.8),{"height":9.})
+	panel.import_mode.select(1)
+	panel.load_data({"type":"FeatureCollection","pcg_units":"m","features":[tiny,measured,tall]},"compact")
+	var initial = panel.result.plan
+	test(panel.compact.visible and panel.result.compact=={"shed":1} and initial.footprints[0].floors==1,"compact unsourced building")
+	test(initial.footprints[1].floors==4 and is_equal_approx(initial.footprints[2].height(),9.),"preserve measured compact heights")
+	panel.compact.button_pressed = false
+	test(panel.result.plan.footprints[0].floors==3 and initial.footprints[0].floors==1,"opt out only changes draft")
+	panel.compact.button_pressed = true
+	var newer = parse([feature("shed",rect(0,0,2.4,2.8),{"levels":2})]).prepare(initial,true,0,true)
+	test(newer.updated==1 and newer.plan.footprints[0].floors==2,"real floor value supersedes inferred single storey")
 	var items := []
 	for i in 3: items.append(feature("h"+str(i),rect(12*i+2,2,7,7),{"levels":1}))
 	items.append(feature("hangar",rect(8,12,20,5),{"levels":1}))
@@ -188,6 +202,29 @@ func regions():
 		test(not reasons.has(""),"individual geometry diagnostics")
 		print("SAMPLE accepted=",count," pending=",panel.result.plan.map_data.pending.size()," ",reasons)
 		test(ui._replace_plan(panel.result.plan,"sample"),"actual 3D "+ui.status_label.text)
+		var total := 0
+		var rooms := 0
+		var walls := 0
+		var warnings := 0
+		for f in ui.plan.footprints:
+			var model:Node3D = ui.building_nodes[f.id]
+			var layers := model.find_children("InnerWalls","MeshInstance3D",true,false)
+			total += maxi(1,f.fused_sections.size())
+			rooms += layers.size()
+			walls += model.find_children("WallCollision","StaticBody3D",true,false).size()
+			if not model.get_node("InteriorStructure").get_meta("route_warnings").is_empty():
+				warnings += 1
+		test(rooms==total and rooms==walls,"every section has an inner skin and collision")
+		print("BUILD sections=",total," inner_walls=",rooms," collisions=",walls," buildings_with_route_warnings=",warnings)
+		if OS.has_environment("PCG_LEGACY"):
+			var prior := Doc.read(ui.catalog,OS.get_environment("PCG_LEGACY"))
+			test(prior.error=="","legacy map file")
+			if prior.error=="":
+				var delta = panel.src.prepare(prior.plan,true,0,true)
+				var repeat = panel.src.prepare(delta.plan,true,0,true)
+				print("MIGRATION old=",prior.plan.footprints.size()," added=",delta.added," updated=",delta.updated," pending=",delta.plan.map_data.pending.size())
+				test(delta.plan.footprints.size()==count and delta.updated==0 and delta.plan.map_data.pending.is_empty(),"recover only failed items")
+				test(repeat.added+repeat.updated==0 and Doc.revision(delta.plan)==Doc.revision(repeat.plan),"repeat stable migration")
 		DirAccess.remove_absolute(ProjectSettings.globalize_path(q.cache_path))
 	panel.hide()
 
@@ -572,3 +609,93 @@ func dual_views():
 			await process_frame
 		test(Doc.revision(ui.plan)==before,tag+"cmd/ctrl z")
 		if large: ui.detail_window.hide()
+
+func wall_insets():
+	# Collinear authored edit nodes and tiny changes of bearing must keep
+	# their edge identities even if the polygon offset operation adds joints.
+	var outline := PackedVector2Array([Vector2.ZERO,Vector2(4,0),Vector2(8,0),Vector2(12,.008),Vector2(12,10),Vector2(0,10)])
+	var gate := {"edge_index":1,"s0":1.,"s1":3.,"y0":1.,"y1":2.,"depth":.18}
+	for angle in [0.,.37,1.87]:
+		var tf := Transform2D(angle,Vector2(-200,115))
+		var poly := tf*outline
+		var original := poly.duplicate()
+		var rooms := FootprintGeometryOps.wall_rooms(poly,.18)
+		test(rooms.size()==1 and rooms[0].size()==poly.size(),"preserve source wall indices")
+		if rooms.is_empty(): continue
+		var room := rooms[0]
+		for i in poly.size():
+			var dir := (poly[i]-poly[i-1]).normalized()
+			test(absf(dir.cross(room[i]-poly[i])-.18)<.0001 and absf(dir.cross(room[i-1]-poly[i-1])-.18)<.0001,"constant thickness")
+		var shell := PCGBuildingMeshFactory.thick_shell(poly,3.,.18,[gate])
+		test(shell.errors.is_empty() and original==poly,"no exterior rewrite")
+		if not shell.errors.is_empty(): continue
+		for name in ["outer","inner","details"]:
+			var data:Array = shell[name].surface_get_arrays(0)
+			var n:int = data[Mesh.ARRAY_VERTEX].size()
+			test(data[Mesh.ARRAY_TEX_UV].size()==n and data[Mesh.ARRAY_TEX_UV2].size()==n and data[Mesh.ARRAY_COLOR].size()==n and data[Mesh.ARRAY_TANGENT].size()==n*4,name+" streams")
+		var wall := StaticBody3D.new()
+		var collision := CollisionShape3D.new()
+		collision.shape = shell.combined.create_trimesh_shape()
+		wall.add_child(collision)
+		root.add_child(wall)
+		wall.position.y = 420.
+		await physics_frame
+		await physics_frame
+		var space := wall.get_world_3d().direct_space_state
+		for x in [2.,4.5,6.,7.5]:
+			var a := tf*Vector2(x,-.35)
+			var b := tf*Vector2(x,.55)
+			var v := Vector3(a.x,421.5,a.y)
+			var w := Vector3(b.x,421.5,b.y)
+			var front := space.intersect_ray(PhysicsRayQueryParameters3D.create(v,w))
+			var back := space.intersect_ray(PhysicsRayQueryParameters3D.create(w,v))
+			if x==6.:
+				test(front.is_empty() and back.is_empty(),"through opening in authored edge")
+			else:
+				test(not front.is_empty() and not back.is_empty() and absf(front.position.distance_to(back.position)-.18)<.0003,"solid on both sides")
+		wall.free()
+	var thin := feature("thin",[[0,0],[6,0],[6,3],[10,3],[10,0],[16,0],[16,7],[10,7],[10,3.2],[6,3.2],[6,7],[0,7],[0,0]],{"levels":1})
+	var safe := feature("safe",rect(20,0,10,9),{"levels":2})
+	var mix = parse([thin,safe]).prepare(ui.plan,false,0)
+	test(mix.added==1 and mix.plan.map_data.pending.size()==1 and mix.plan.map_data.pending[0].key=="thin","disconnected inner shell stays pending")
+	var old:Dictionary = mix.plan.map_data.pending[0]
+	var retry = parse([safe])
+	var resolved := {"source":retry.source,"geometry":safe.geometry.coordinates,"properties":safe.properties,"key":safe.id}
+	var foreign := resolved.duplicate(true)
+	foreign.source = "other"
+	var unrelated := resolved.duplicate(true)
+	unrelated.geometry = [rect(50,20,10,10)]
+	var held := PCGBuildingPlan.new()
+	held.map_data = {"version":1,"origin":[],"pending":[old,resolved,foreign,unrelated],"sources":{}}
+	var recovered = retry.prepare(held,true,0,true)
+	test(recovered.plan.map_data.pending==[old,foreign,unrelated] and held.map_data.pending.size()==4,"clear only matching legacy failure on successful retry")
+	var court := feature("skew",rect(0,0,60,50),{"levels":2,"floor_height":3.9,"building":"office","roof_shape":"gabled"})
+	court.geometry.coordinates.append_array([rect(12,10,15,10),rect(12.005,26,15,10)])
+	var block = parse([court]).prepare(ui.plan,false,0)
+	test(block.added==1 and block.plan.footprints[0].is_fused(),"avoid sliver between slightly misaligned courtyards")
+	if block.added!=1:return
+	var owner = block.plan.footprints[0]
+	owner.seed = 77
+	var area := 0.
+	for wing in owner.fused_sections:
+		area += PCGBuildingFootprint.signed_area(wing.normalized_polygon())
+		for pt in [Vector2(20,15),Vector2(20,31)]:
+			test(not Geometry2D.is_point_in_polygon(pt,wing.normalized_polygon()),"courtyard remains empty")
+	test(absf(area-2700)<.01,"net area of skew courtyard")
+	var separated := Yard.convert_wings(block.plan,owner.id)
+	if separated.error!="":
+		test(false,separated.error)
+		return
+	var path := temp+"-detached.json"
+	test(Doc.save(separated.plan,ui.catalog,path)=="","save detached")
+	var saved := Doc.read(ui.catalog,path)
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(path))
+	test(saved.error=="","read detached")
+	if saved.error!="":return
+	saved.plan.footprints[0].floor_height = 4.1
+	var joined := Yard.convert_wings(saved.plan,separated.id)
+	test(joined.error=="","rejoin after editing wing "+joined.error)
+	if joined.error!="":return
+	var restored = joined.plan.get_footprint(owner.id)
+	test(restored.polygon==owner.polygon and restored.roof==owner.roof and restored.seed==77 and is_equal_approx(restored.floor_height,3.9) and restored.interior_design.use=="office","parent envelope and metadata")
+	test(is_equal_approx(restored.fused_sections[0].floor_height,4.1),"live wing edit survives")
