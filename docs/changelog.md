@@ -1,5 +1,11 @@
 # 修改记录
 
+## 2026-12-30 · 多 Agent 协作规则生效
+
+- 将任务卡、短分支与工作区、公共接口执笔人、联合验收、回退和文档同步写入 [AGENTS.md](../AGENTS.md)。旧草案保留跳转入口。
+- 为 Lighting、Foliage、Decorate、Crew、Vehicle、Weather 约定只读查询、可选锚点、缺失处理与存档兼容。未新增运行时代码或工具入口。
+- 核对规则路径、六个模块键、示例命令语法、文档引用和功能分支的合并关系。
+
 ## 2026-12-30 · 合并菜单、街区与三维道路
 
 - 在 df63252 基础上集成 b4f0246 与 dd67346。保留两类门、墙面占位、跨层机库与道路保护，协调模板裁切、补门和入口复核，修复重新进入室内及窗口高度溢出。
@@ -10,7 +16,7 @@
 
 - 用固定两行菜单替换主窗三页签和七组折叠列表。按当前分类展示二级工具，区分室内当前层与标准层，内院归入建筑，地图与用地分开。顶栏撤销和重做直接执行。
 - 道路属性和节点操作移到右侧，避免点击工具栏意外落点，未提交预览保留至应用或取消。用地窗口可基于当前方案新增范围，复用已有约束存储与撤销。未修改存档格式。
-- 增加[菜单指南](component_docs/workbench_menu.md)、[截图](screenshots/menu/)及[并行协作草案](plans/parallel_development.md)。草案尚未成为强制规则。
+- 增加[菜单指南](component_docs/workbench_menu.md)、[截图](screenshots/menu/)及[并行协作草案](plans/parallel_development.md)。草案随后并入仓库根目录的协作规则。
 - Godot 4.6.2 下 `tools/run_gate.sh` 全部 29 组通过，含架构守卫、存档、局部重建和回滚。真实窗口 `run_workbench_menu.gd` 77 项及 `run_v017_graphical_test.gd`、`run_road_workbench_graphical_test.gd` 均通过。部分既有无界面用例退出仍报告资源释放警告。
 
 ## 2026-12-29 · v0.18.0 三维道路、主视高架与外部道路导入
