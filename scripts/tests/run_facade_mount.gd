@@ -369,9 +369,54 @@ func example():
 	check(not nodes.any(func(n): return n.get_meta("component_role") in residential),"no residential decorations on hangar")
 	check(nodes.filter(func(n): return n.has_meta("mount_index")).size()==2,"keep manual hangar components")
 	check(demo.mounts[1].level==3 and demo.mounts[0].opened,"example upper window and open gate")
+	hangar_ac(demo.id)
 	ui.floor_tab.pressed.emit()
 	ui.floor_tools.select_level(1)
 	check(ui.floor_tools.layout.voids.size()==2,"example gallery and throat")
 	ui.floor_tools.leave()
 	ui.undo_redo.undo()
 	check(Doc.revision(ui.plan)==old,"remove example restores existing plan")
+
+func ac_slots(building: Node) -> Array:
+	var slots := []
+	for node in building.get_node("StandardComponents").get_children():
+		if node.get_meta("component_id")==&"air_conditioner_basic" and not node.get_meta("occluded_by_passage",false):
+			slots.append(node.get_meta("host_window_id"))
+	return slots
+
+func hangar_ac(id: StringName):
+	var panel: VBoxContainer = ui.decoration_panel
+	var ac := panel.get_node_or_null("air_conditioner_basic")
+	check(ac != null and not panel.has_node("awning_basic"),"hangar offers AC without residential controls")
+	if ac==null: return
+	var original := ac_slots(ui.building_nodes[id])
+	check(original.size()>1,"20 percent samples multiple hangar windows independently")
+	check(str(original.size())+" 台" in panel.get_node("HangarStatus").text,"reported AC count")
+	ui.attachment_button.button_pressed = false
+	check("已隐藏" in panel.get_node("HangarStatus").text,"hidden AC guidance")
+	ui.attachment_button.button_pressed = true
+	check("已隐藏" not in panel.get_node("HangarStatus").text,"restore AC visibility")
+	ac.get_child(0).button_pressed = false
+	check(ac_slots(ui.building_nodes[id]).is_empty(),"disabled AC")
+	ui.undo_redo.undo()
+	check(ac_slots(ui.building_nodes[id])==original,"undo preserves sampled slots")
+	panel.get_node("air_conditioner_basic").get_child(2).value = 0
+	check(ac_slots(ui.building_nodes[id]).is_empty(),"zero AC density")
+	ui.undo_redo.undo()
+	panel.get_node("air_conditioner_basic").get_child(2).value = 100
+	var full := ac_slots(ui.building_nodes[id])
+	check(full.size()>original.size() and original.all(func(slot): return full.has(slot)),"100 percent includes sampled AC slots")
+	var windows := {}
+	for node in ui.building_nodes[id].get_node("StandardComponents").get_children():
+		if node.visible and node.get_meta("component_id")==&"window_basic" and node.has_meta("slot_id"):
+			windows[node.get_meta("slot_id")] = true
+	check(full.all(func(slot): return windows.has(slot) and int(str(slot).split("_")[2])>0),"AC only on upper automatic windows")
+	check(Doc.save(ui.plan,ui.catalog,path)=="","save hangar AC")
+	var read := Doc.read(ui.catalog,path)
+	check(read.error=="","read hangar AC")
+	if read.error=="":
+		var built := PCGBuildingGenerator.new().build_plan(read.plan,ui.catalog)
+		check(built.errors.is_empty() and ac_slots(built.root.get_node("Building_"+str(id)))==full,"reopen preserves hangar AC slots")
+		if built.root: built.root.free()
+	ui.undo_redo.undo()
+	check(ac_slots(ui.building_nodes[id])==original,"restore 20 percent")

@@ -1043,6 +1043,12 @@ func _rebuild_building(id: StringName, nearby := {},refresh_stats := true) -> bo
 	if not _interior_preview_id.is_empty():
 		building.visible = reviewing
 		if reviewing: _set_exterior_transparency(building,.84)
+	if id == selected_id and decoration_panel != null:
+		# A door resize can enter or leave hangar mode without changing selection.
+		if Generator.industrial_hangar(footprint) != decoration_panel.has_node("HangarStatus"):
+			_update_decoration_controls(footprint)
+		else:
+			_update_hangar_status()
 	if refresh_stats: _update_stats()
 	return true
 
@@ -1989,10 +1995,28 @@ func _show_decoration_rules() -> void:
 	menu.inspector.ensure_control_visible(decoration_panel)
 	status_label.text = "选中建筑后，在右侧调整每种窗外装饰的开关与生成概率。"
 
+func _update_hangar_status() -> void:
+	if decoration_panel == null or not decoration_panel.has_node("HangarStatus"): return
+	var building: Node = building_nodes.get(selected_id)
+	if building == null: return
+	var count := 0
+	for node in building.get_node("StandardComponents").get_children():
+		if node.get_meta("component_role") == PCGBuildingComponentDefinition.Role.AIR_CONDITIONER and not node.get_meta("occluded_by_passage",false):
+			count += 1
+	var message := "机库外机 · 已生成 %d 台" % count
+	if not attachment_button.button_pressed:
+		message += "（已隐藏）\n请在顶栏开启「显示自动组件」。"
+	else:
+		message += "\n默认挂在二层及以上的自动窗位。"
+	for panel in [decoration_panel,detail_decoration_panel]:
+		if panel != null and panel.has_node("HangarStatus"):
+			panel.get_node("HangarStatus").text = message
+
 func _update_decoration_controls(footprint: PCGBuildingFootprint) -> void:
 	if decoration_panel == null:
 		return
 	_decoration_controls_updating = true
+	var industrial := footprint != null and Generator.industrial_hangar(footprint)
 	for panel in [decoration_panel, detail_decoration_panel]:
 		if panel == null:
 			continue
@@ -2003,10 +2027,14 @@ func _update_decoration_controls(footprint: PCGBuildingFootprint) -> void:
 		if footprint == null:
 			_add_hint(panel, "选中建筑后可调整类型与分布密度。")
 			continue
-		_add_hint(panel, "各类型独立抽样；0% 不生成，100% 尽量生成。\n修改后立即重建当前建筑并支持撤销。")
+		if industrial:
+			_add_hint(panel, "")
+			panel.get_child(-1).name = "HangarStatus"
+		else:
+			_add_hint(panel, "各类型独立抽样；0% 不生成，100% 尽量生成。\n修改后立即重建当前建筑并支持撤销。")
 		for rule in _decoration_rule_entries(footprint):
 			var definition := catalog.get_definition(rule.component_id)
-			if definition == null:
+			if definition == null or (industrial and not Generator.allowed_on_hangar(definition)):
 				continue
 			var row := HBoxContainer.new()
 			row.name = String(rule.component_id)
@@ -2034,6 +2062,7 @@ func _update_decoration_controls(footprint: PCGBuildingFootprint) -> void:
 			row.add_child(probability)
 		_button(panel, "恢复默认分布", _reset_decoration_rules)
 	_decoration_controls_updating = false
+	if industrial: _update_hangar_status()
 
 func _decoration_rule_entries(footprint: PCGBuildingFootprint) -> Array:
 	var entries := footprint.resolved_decoration_rules().duplicate()
@@ -3453,6 +3482,7 @@ func _show_attachments(enabled: bool) -> void:
 	for building in building_nodes.values():
 		_set_attachment_visibility(building,enabled)
 		total += int(building.get_meta("component_count",0))
+	_update_hangar_status()
 	attachment_button.text = "显示自动组件  ✓" if enabled else "显示自动组件  ○"
 	status_label.text = ("显示" if enabled else "暂时隐藏")+" %d 个自动附着组件  ·  门窗、阳台、晾衣、女儿墙与屋顶构件  ·  平面和洞口保持不变" % total
 

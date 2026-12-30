@@ -225,7 +225,10 @@ func _build_single(footprint: PCGBuildingFootprint, master_seed: String,
 	var roof := catalog.get_definition(footprint.roof_component_id)
 	var roof_drying := catalog.get_definition(footprint.roof_drying_component_id)
 	var hangar := Mount.Hangar.active(footprint)
-	var industrial:bool = hangar and footprint.interior_design.get("use")=="warehouse"
+	var industrial := industrial_hangar(footprint)
+	var window_rules := footprint.resolved_decoration_rules()
+	if industrial:
+		window_rules = window_rules.filter(func(rule): return allowed_on_hangar(catalog.get_definition(rule.component_id)))
 	var entrance := _choose_entrance(polygon, door, window, footprint.id, obstacles, base_elevation)
 	var occupied: Array[Dictionary] = []
 	var placed_openings: Array[Dictionary] = []
@@ -305,10 +308,9 @@ func _build_single(footprint: PCGBuildingFootprint, master_seed: String,
 					"y1": center_y + definition.size.y * scale_factor * 0.5,
 					"open": is_open, "depth": InteriorGenerator.WALL_THICKNESS,
 				})
-				if not industrial:
-					count += _place_window_decorations(footprint, master_seed, catalog, a, b,
-						edge_index, floor_index, bay, t, center_y, window, scale_factor, components,
-						obstacles, occupied, slot_id, entrance, base_elevation, diagnostics)
+				count += _place_window_decorations(footprint, window_rules, industrial, master_seed, catalog, a, b,
+					edge_index, floor_index, bay, t, center_y, window, scale_factor, components,
+					obstacles, occupied, slot_id, entrance, base_elevation, diagnostics)
 	# 连廊门套由廊桥组件在桥端生成（见 skybridge_generator._append_portal），建筑侧只裁切门洞。
 	if not pitched:
 		var roof_point := _roof_anchor(polygon)
@@ -469,25 +471,33 @@ func _build_single(footprint: PCGBuildingFootprint, master_seed: String,
 	root.set_meta("rejected_decorations", diagnostics["rejected"])
 	return {"root": root, "errors": PackedStringArray(), "panels": layout["panels"]}
 
-func _place_window_decorations(footprint: PCGBuildingFootprint, master_seed: String,
+static func industrial_hangar(footprint: PCGBuildingFootprint) -> bool:
+	return footprint.interior_design.get("use")=="warehouse" and preload("res://scripts/building/hangar_space.gd").active(footprint)
+
+static func allowed_on_hangar(definition: Definition) -> bool:
+	return definition != null and definition.role == Definition.Role.AIR_CONDITIONER
+
+func _place_window_decorations(footprint: PCGBuildingFootprint, window_rules: Array, industrial: bool, master_seed: String,
 			catalog: PCGBuildingComponentCatalog, a: Vector2, b: Vector2, edge_index: int,
 			floor_index: int, bay: int, t: float, center_y: float,
 			window: PCGBuildingComponentDefinition, window_scale: float, components: Node3D,
 			obstacles: Array, occupied: Array[Dictionary], slot_id: StringName,
 			entrance: Dictionary, base_elevation: float, diagnostics: Dictionary) -> int:
 	var count := 0
-	for rule in footprint.resolved_decoration_rules():
-		if not rule.enabled or not rule.allows_floor(floor_index):
+	for rule in window_rules:
+		if not rule.enabled or rule.probability <= 0.0 or not rule.allows_floor(floor_index):
 			continue
 		var definition := catalog.get_definition(rule.component_id)
 		if definition == null or not definition.is_window_decoration():
 			continue
 		var forced: bool = rule.force_first_upper and rule.probability > 0.0 and floor_index == 1 \
 			and edge_index == entrance.get("edge", -2) and bay == 0
-		var random := PCGDeterministicRng.create_stream(master_seed, {
-			"building": footprint.id, "purpose": &"facade_deco", "component": definition.id,
-			"edge": edge_index, "floor": floor_index, "bay": bay,
-		})
+		# Keep existing non-hangar layouts. Only recognized scope keys affect the seed.
+		var scope := {"building":footprint.id, "purpose":&"facade_deco"}
+		if industrial:
+			scope.purpose = &"appearance"
+			scope.assembly = "%s/%s" % [definition.id,slot_id]
+		var random := PCGDeterministicRng.create_stream(master_seed,scope)
 		if not forced and random.randf() > rule.probability:
 			continue
 		var anchor_y := center_y
