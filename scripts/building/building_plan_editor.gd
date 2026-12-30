@@ -72,6 +72,7 @@ var _zoom := 1.0
 var road_draft := PackedVector2Array()
 var road_preview: PCGGroundRoad
 var road_preview_outlines: Array = []
+var road_preview_impacts: Array = []
 
 func _init() -> void:
 	custom_minimum_size = Vector2(300.0, 290.0)
@@ -269,6 +270,9 @@ func fit_to_content() -> void:
 	if plan == null:
 		return
 	var points := _street()
+	for road in plan.ground_roads:
+		if road!=null:
+			points.append_array(road.points)
 	for footprint in plan.footprints:
 		if footprint != null:
 			points.append_array(footprint.normalized_polygon())
@@ -871,10 +875,31 @@ func _draw() -> void:
 				for index in strip.size():
 					strip[index] = world_to_screen(strip[index])
 				draw_colored_polygon(strip,Color("efbd7a"))
+	_draw_road_impacts()
 	_draw_connectors()
 	_draw_skybridges()
 	_draw_knots()
 	_paint_edge()
+
+func _draw_road_impacts() -> void:
+	for impact in road_preview_impacts:
+		var from3: Vector3 = impact.get("from",Vector3.ZERO)
+		var to3: Vector3 = impact.get("to",impact.get("from",Vector3.ZERO))
+		var from_screen := world_to_screen(Vector2(from3.x,from3.z))
+		var to_screen := world_to_screen(Vector2(to3.x,to3.z))
+		var conflict: bool = impact.get("kind","move")=="conflict"
+		var color := Color("ef9867") if conflict else Color("70e1d1")
+		draw_circle(from_screen,5.5,color)
+		if conflict:
+			draw_line(from_screen+Vector2(-5,-5),from_screen+Vector2(5,5),color,2.,true)
+			draw_line(from_screen+Vector2(-5,5),from_screen+Vector2(5,-5),color,2.,true)
+		elif from_screen.distance_to(to_screen)>1.:
+			draw_line(from_screen,to_screen,color,2.5,true)
+			var direction := (to_screen-from_screen).normalized()
+			var side := Vector2(-direction.y,direction.x)
+			var arrow := PackedVector2Array([to_screen,to_screen-direction*11.+side*5.,to_screen-direction*11.-side*5.,to_screen])
+			draw_colored_polygon(arrow,color)
+			draw_circle(to_screen,5.,color)
 
 func _draw_connectors() -> void:
 	var font := get_theme_default_font()

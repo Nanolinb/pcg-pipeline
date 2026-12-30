@@ -5,7 +5,7 @@
 
 基于 Godot 的关卡设计骨架编辑与 PCG 工具集。让人和 AI 从关卡设计文档、平面草图或人工绘制出发，生成可编辑、可验证的建筑与空间白盒，再依据玩法约束、兼容规格和风格包检索标准资产，完成自动绑定、人工精修和局部重建。
 
-## 建筑平面工作台 · v0.18.0
+## 建筑平面工作台 · v0.18.1
 
 macOS 双击 **街区工坊.command** 或运行 `./tools/launch_workbench.sh building`。使用 Godot 4.6.2。左上顶视图直接编辑，Shift 多选相接建筑后融合。上方可打开表面组件、独立 PipeWeaver 和资产需求。顶视图下方的[工作台菜单](docs/component_docs/workbench_menu.md)分为建筑、室内、立面、屋顶、道路、廊桥、地图、用地，右侧随当前工具切换属性。
 
@@ -17,7 +17,7 @@ macOS 双击 **街区工坊.command** 或运行 `./tools/launch_workbench.sh bui
 
 「立面」可放置工业机库大门、标准门或双门。点击墙面后拖动青色位置手柄、黄色宽高手柄，或在右侧输入宽高和位置；支持保存重开与撤销。当前是附着显示和自动门窗避让，不切自定义墙体洞口。详见[墙面附着](docs/component_docs/wall_attach.md)。
 
-「道路」支持顶视或主视逐点绘制，主视平面/标高手柄、节点高度输入、高架桥墩和一次撤销应用。外部 GeoJSON/Overture 矢量道路可随建筑导入同一场景，详见[三维道路操作与阶段目标](docs/component_docs/ground_road.md)。正式槽位闭环位于 `scripts/contracts/`。
+「道路」支持顶视或主视逐点绘制，主视平面/标高手柄、节点高度输入、高架桥墩和一次撤销应用。应用后保留选中，可直接点路续编、更新、删除节点或整条道路；冲突与退让在建筑上直接显示。外部 GeoJSON/Overture 矢量道路可随建筑导入同一场景，详见[三维道路操作与阶段目标](docs/component_docs/ground_road.md)。正式槽位闭环位于 `scripts/contracts/`。
 
 [室内实测与截图](docs/interior_acceptance.md) · [操作指南](docs/component_docs/district_workbench.md) · [递进计划](docs/district_plan.md) · [实机验收](docs/district_acceptance.md) · [资产适配](docs/component_docs/plan_assets.md)
 
@@ -78,6 +78,7 @@ macOS 双击 **街区工坊.command** 或运行 `./tools/launch_workbench.sh bui
 
 详见 `docs/changelog.md`（按日期倒序），本轮摘要：
 
+- **2026-12-30 · v0.18.1 道路易用性修正**：应用后保留选中并支持点路续编，明确更新、删节点、删整条与结束编辑；顶视和主视直接点路，显示冲突与退让方向及目标建筑。
 - **2026-12-29 · v0.18.0 三维道路与外部导入**：主视/顶视共用逐节点三维道路，支持垂直标高手柄、高架桥墩和斜接路面；GeoJSON/Overture 道路随建筑进入正式场景并保护人工调高。
 - **2026-12-29 · v0.17.0 建筑编辑与槽位闭环**：合入地图与屋顶分支，新增室内门洞检查/补门、可拖拽和数值编辑的工业大门、七组折叠菜单、正式地面道路与三种影响策略。
 - **2026-12-29 · G3A_SlotLoop**：12 个槽位归并为 3 个任务，AI/人工/程序候选统一 L1 发布与回填，BuildingRecipe 保存重开和单槽位局部更新，失败零副作用。

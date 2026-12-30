@@ -38,6 +38,26 @@ func pick(screen_position: Vector2) -> Dictionary:
 			best_distance = distance
 	return best
 
+static func pick_saved_road(roads: Array,camera: Camera3D,screen_position: Vector2) -> Dictionary:
+	var best := {}
+	var best_distance := 18.
+	if camera==null:
+		return best
+	for road in roads:
+		for index in road.points.size()-1:
+			var a3: Vector3 = road.point_3d(index)
+			var b3: Vector3 = road.point_3d(index+1)
+			if camera.is_position_behind(a3) or camera.is_position_behind(b3):
+				continue
+			var a := camera.unproject_position(a3)
+			var b := camera.unproject_position(b3)
+			var closest := Geometry2D.get_closest_point_to_segment(screen_position,a,b)
+			var distance := screen_position.distance_to(closest)
+			if distance<best_distance:
+				best_distance = distance
+				best = {"road":road,"screen_point":closest}
+	return best
+
 func drag_value(grip: Dictionary,screen_position: Vector2) -> Dictionary:
 	if road==null or camera==null:
 		return {}

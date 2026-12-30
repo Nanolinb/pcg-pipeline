@@ -84,6 +84,7 @@ run_logged_test "room door and hall checks" "ROOM_CHECK: PASS" "$GODOT_BIN" --he
 run_logged_test "ground road policies" "ROAD_TEST: PASS" "$GODOT_BIN" --headless --path "$ROOT_DIR" -s scripts/tests/run_road_test.gd
 run_logged_test "3D road and elevated supports" "ROAD_3D: PASS" "$GODOT_BIN" --headless --path "$ROOT_DIR" -s scripts/tests/run_road_3d_test.gd
 run_logged_test "external road import" "ROAD_IMPORT: PASS" "$GODOT_BIN" --headless --path "$ROOT_DIR" -s scripts/tests/run_road_import_test.gd
+run_logged_test "road editing usability" "ROAD_USABILITY: PASS" "$GODOT_BIN" --headless --path "$ROOT_DIR" -s scripts/tests/run_road_usability_test.gd
 run_logged_test "slot production loop" "SLOT_LOOP: PASS" "$GODOT_BIN" --headless --path "$ROOT_DIR" -s scripts/tests/run_slot_loop_test.gd
 run_logged_test "room editing" "ROOM_EDITING: PASS" "$GODOT_BIN" --headless --path "$ROOT_DIR" -s scripts/tests/run_room_editing.gd
 run_logged_test "facade mounts" "FACADE_MOUNT: PASS" "$GODOT_BIN" --headless --path "$ROOT_DIR" -s scripts/tests/run_facade_mount.gd
