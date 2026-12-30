@@ -40,6 +40,7 @@
 - [interior_templates.md](interior_templates.md) — 室内原型、线稿导入、楼层复用、外围复制与裁切
 - [interior_room_check.md](interior_room_check.md) — 房间门洞、通道朝向检查与受限补门
 - [wall_attach.md](wall_attach.md) — 自定义墙面附着、拖动手柄与数值编辑
+- [road_host.md](road_host.md) — 道路与建筑快照、候选校验与事务提交
 - [ground_road.md](ground_road.md) — 正式地面道路、影响预览与退让/重排
 - [slot_contracts.md](slot_contracts.md) — 槽位、需求、候选、绑定与 BuildingRecipe 闭环
 - [wall_slide.md](wall_slide.md) — 外墙与隔墙平移、连接保持、选房应用全楼
