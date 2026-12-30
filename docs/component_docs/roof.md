@@ -2,6 +2,8 @@
 
 ## 目标
 
+提交屋顶前检查高架净空。发生冲突时保留原方案，降低屋脊或调整高架标高后重新预览。
+
 有跨层机库门时，拱顶和坡顶的中央净空一直通到屋面。封闭模式暂时移除檐口封板，阁楼模式的楼板同步裁切。降回单层门后按原屋顶参数重建。
 
 在街区工坊中选楼栋，打开「屋顶 → 选择屋顶形状」，按剖面图示选择平顶、单坡、双坡、四坡、锯齿或拱形顶。改脊高、坡向、出檐或跨数，查看总高。默认保留层高，锁总高并解除层高锁时由总高反推层高。两个都锁住时阻止冲突修改。
@@ -13,6 +15,10 @@ GeoJSON 扩展字段 pcg_space 可填 closed、open、attic。roof:height 表示
 [六类屋顶实机图](https://github.com/Nanolinb/pcg-pipeline/blob/main/docs/screenshots/roof-gallery.png) · [屋顶编辑器](https://github.com/Nanolinb/pcg-pipeline/blob/main/docs/screenshots/roof-editor.png)
 
 ## 修改记录
+
+### 2026-12-30 · 道路独立开发试点
+
+高架道路的高度校验计入屋脊，融合建筑按最高分区判定。
 
 ### 2026-12-30 · 工作台菜单（未发布）
 

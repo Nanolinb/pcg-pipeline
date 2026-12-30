@@ -4,7 +4,14 @@
 
 在不加载建筑工作台的前提下，提供可独立启动的道路编辑、已有道路续编和建筑影响求解。道路使用稳定 `StringName` ID，世界平面为 XZ、Y 轴向上，单位为米；预览和编辑只操作资源副本，正式方案仍由主线宿主校验并提交。
 
-### 独立演示与操作
+### 先试一次道路拓宽
+
+1. 安装 Godot 4 后，在 Mac 上双击仓库根目录的「道路试点.command」。也可用 Godot 打开 `res://scripts/modules/road/road_module_demo.tscn`。样例只改内存，换样例会清空本次撤销记录。
+2. 点「样例 · 双楼退让」，从「已有道路」选 `main_road`，把策略设为「相交建筑退让」，宽度从 6 改为 12 米。预览应为两栋退让、零冲突。点「更新道路」，再点「撤销」，道路与两栋楼一起恢复。
+3. 点「样例 · 加一栋锁定楼」，重复上一步。第三栋楼被地图来源锁定，面板说明原因，禁止整次更新。选「样例 · 无建筑自由绘路」可自由绘制。
+4. 需要保存方案时进入正式工作台「道路」页。可在[验收记录](https://github.com/Nanolinb/pcg-pipeline/blob/main/reports/release_verification/road-pilot-integration/README.md)对照预览截图和测试命令。
+
+### 轻量演示与操作
 
 在仓库根目录运行：
 
@@ -60,9 +67,13 @@ static func intersects_polygon(polygon: PackedVector2Array, road: PCGGroundRoad,
 
 ### 边界
 
-本组件不包含 RoadGraph、路口拓扑、建筑道路 Port、寻路或车辆模拟，也不包含工作台、`road_controller.gd` 接线、正式存档、地图导入、建筑侧拖楼/移墙/加层联合校验和全量门禁。上述内容由主线集成阶段处理。
+主线工作台负责提交、撤销、存档、导入保护与拖楼、移墙、加层校验。RoadGraph、路口拓扑、建筑道路 Port、寻路和车辆模拟留待后续。
 
 ## 修改记录
+
+### 2026-12-30 · 主线接入与双向联验
+
+主线 `3c5e045` 接入道路面板与宿主，增加三种样例和启动脚本，修正取消编辑后的拖拽状态与路面朝向，补充撤销、过期预览、重载及高架净空检查。架构检查、36 组门禁、独立窗口 26 项和工作台图形检查通过。[查看验收记录](https://github.com/Nanolinb/pcg-pipeline/blob/main/reports/release_verification/road-pilot-integration/README.md)。
 
 ### 2026-12-30 · 独立道路模块与影响求解
 
@@ -73,11 +84,8 @@ static func intersects_polygon(polygon: PackedVector2Array, road: PCGGroundRoad,
 - 最终结果为 `ROAD_MODULE: PASS · 56 checks`，覆盖空场景、保护、端点近墙、旧标高、宽度变化、双楼退让、锁定建筑、另一道路及位移路径阻挡、禁建区、高架净空、重复求解、编辑器、面板和演示启动。
 - 性能口径：Apple M3 Pro，Godot 4.6.2，两栋建筑退让快照连续求解 100 次，总计 `0.006420 s`，平均 `0.064 ms/次`；仅为该小型样例的本地结果，不代表大型街区预算。
 - 真实 OpenGL 窗口完成创建、保护冲突、退让预览、应用、结束后持续显示、主视图二次选路和整条删除。最终日志无脚本错误。
-- 证据：`reports/release_verification/road-module-pilot/run_73169/road_module.log`、`road_second_edit.jpg`、`road_deleted.jpg`；退让流程见 `run_62271/road_retreat_preview.jpg`、`road_applied.jpg` 和同目录 `godot.log`。
-- 按任务边界只运行道路专项测试，未运行全量门禁，未合入 `main`，未同步腾讯文档。
+- 上述记录对应道路分支 `920ecbf`。交付时只运行模块专项，主线复验的[截图和结果](https://github.com/Nanolinb/pcg-pipeline/blob/main/reports/release_verification/road-pilot-integration/README.md)单独归档。
 
-### 2026-12-30 · 宿主集成桥收口（集成方补充）
+### 2026-12-30 · 宿主集成桥交接
 
-- 新增 `road_module.gd` 和 `road_module_demo.tscn`，将静态求解、草稿和面板接入既有 `RoadHost`，补充正式方案预览、提交、撤销/重做和双楼样例。未修改工作台、`road_controller.gd`、公共契约或版本。
-- 集成方记录：`run_road_integration_test.gd` 78 项、`run_road_module_graphical_test.gd` 26 项和阶段 0 `run_road_host.gd` 12 项通过；集成桥 `preview_plan` 同场景均值 10.117 ms，旧 `RoadController.apply` 11.332 ms。集成图形证据保存在 `user://road-module-pilot/`，未纳入本次道路侧提交。
-- 上述集成结果由集成方验证和交付；本次道路侧仅复验自身 56 项专项测试与轻量演示，未把集成测试或全量门禁记作自身验收。
+Kimi 本地另有宿主桥、带撤销的样例及两套集成测试。集成人在独立工作区复核并接入其中六个文件，统一由主线负责公共接线和完整门禁。独立求解、宿主预览和旧控制器的耗时分开统计。

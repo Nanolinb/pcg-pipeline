@@ -1,15 +1,21 @@
 # 修改记录
 
+## 2026-12-30 · 道路试点阶段 1 / 2 主线集成（未单独发版，仍为 v0.18.1）
+
+- 道路可独立运行，也可在工作台「道路」页按原 ID 续编。双击「道路试点.command」可试双楼退让、锁定楼保护和无建筑绘路。[操作说明](https://github.com/Nanolinb/pcg-pipeline/blob/main/docs/component_docs/road_module.md)
+- 拓宽道路先预览，冲突时整批保留原方案。拖楼、移墙、加层和调整屋面反向检查道路与高架净空。修正地面路面朝向与独立演示取消拖拽的问题。存档格式不变。
+- 道路分支 `920ecbf`，主线接入 `3c5e045`。架构检查、双工程 36 组门禁、独立窗口 26 项及工作台图形复验通过。退出资源告警和一次旧图形用例波动见[验收记录](https://github.com/Nanolinb/pcg-pipeline/blob/main/reports/release_verification/road-pilot-integration/README.md)。本轮不含道路连接口、路网寻路和车辆模拟。
+
 ## 2026-12-30 · 道路试点阶段 0（未单独发版）
 
 - 发布 [I1 / M1 道路任务书](https://github.com/Nanolinb/pcg-pipeline/blob/main/docs/plans/ROAD-PILOT-01.md) 和兼容接口。道路可在快照副本上提出位移建议，宿主复核占用、保护、修订与提交结果。此步未切换工作台行为或存档格式。
 - 架构检查、道路接口 12 项与双工程门禁 33 组通过。部分无界面测试退出时仍有资源释放告警。
 
-## 2026-12-30 · ROAD-PILOT-01 阶段 1 / 2 道路侧（任务分支，未集成）
+## 2026-12-30 · ROAD-PILOT-01 阶段 1 / 2 道路侧（任务分支交付时）
 
 - 新增独立道路求解、草稿编辑、属性面板和三维演示，支持稳定 ID 续编、节点标高、保护冲突、建筑退让、主视图选路与整条删除，详见[道路模块组件文档](component_docs/road_module.md)。
 - 求解覆盖道路端点近墙、旧标高、高架净空、邻楼、其他道路、禁建区及整段位移路径障碍。草稿改变会作废旧预览，应用后清理影响幽灵，结束编辑后保留已保存道路显示。
-- 道路专项 56 项通过；Apple M3 Pro / Godot 4.6.2 上两楼退让样例 100 次平均 0.064 ms/次。真实窗口完成创建、预览、应用、续编和删除，证据归档 `reports/release_verification/road-module-pilot/`。未运行全量门禁，未合入 `main`。
+- 道路专项 56 项通过；Apple M3 Pro / Godot 4.6.2 上两楼退让样例 100 次平均 0.064 ms/次。真实窗口完成创建、预览、应用、续编和删除，该分支交付时仅运行专项。完整门禁及[图形证据](https://github.com/Nanolinb/pcg-pipeline/blob/main/reports/release_verification/road-pilot-integration/README.md)由集成人补齐。
 
 ## 2026-12-30 · v0.18.1 已有道路续编与影响可视化
 
