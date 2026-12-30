@@ -3,6 +3,7 @@ class_name PCGBuildingFootprint
 extends Resource
 
 const Contour = preload("res://scripts/building/footprint_curve.gd")
+const DecorationRule = preload("res://scripts/building/facade_decoration_rule.gd")
 @export var mounts:Array = []
 @export var roof: Dictionary = {}
 @export var handles := PackedVector2Array()
@@ -12,6 +13,7 @@ const Contour = preload("res://scripts/building/footprint_curve.gd")
 @export_range(2.0, 24.0, 0.05) var floor_height: float = 2.6
 @export var seed: int = 1
 @export var interior_design: Dictionary = {"use":"housing","stairs":[],"halls":[]}
+@export var decoration_rules: Array = []
 @export var custom_attachments: Array = []
 @export var wall_color := Color("bca78c")
 @export var wall_material_id: StringName = &"building/wall/default"
@@ -87,6 +89,8 @@ func resolve_attic_ports(ports:Array,owner=null):
 
 func validation_errors() -> PackedStringArray:
 	var errors := PackedStringArray()
+	for rule in resolved_decoration_rules():
+		errors.append_array(rule.validation_errors())
 	errors.append_array(preload("res://scripts/building/wall_attach.gd").validation_errors(self))
 	var problem := preload("res://scripts/building/roof.gd").constraints(self)
 	if problem!="":
@@ -156,10 +160,34 @@ func validation_errors() -> PackedStringArray:
 			errors.append(routes.error)
 	return errors
 
+func default_decoration_rules() -> Array:
+	return [
+		_make_decoration_rule(&"awning_basic", 0.24, DecorationRule.FloorScope.GROUND),
+		_make_decoration_rule(&"balcony_basic", 0.12, DecorationRule.FloorScope.UPPER, true),
+		_make_decoration_rule(&"window_drying_rod_basic", 0.18, DecorationRule.FloorScope.UPPER, true),
+		_make_decoration_rule(&"window_drying_clothes_basic", 0.14, DecorationRule.FloorScope.UPPER, true),
+		_make_decoration_rule(&"air_conditioner_basic", 0.2, DecorationRule.FloorScope.UPPER, true),
+	]
+
+func _make_decoration_rule(component_id: StringName, probability: float,
+			scope: int, force_first_upper: bool = false) -> DecorationRule:
+	var rule := DecorationRule.new()
+	rule.component_id = component_id
+	rule.probability = probability
+	rule.floor_scope = scope
+	rule.force_first_upper = force_first_upper
+	return rule
+
+func resolved_decoration_rules() -> Array:
+	return default_decoration_rules() if decoration_rules.is_empty() else decoration_rules
+
 func semantic_data() -> Dictionary:
 	var points: Array = []
 	for point in normalized_polygon():
 		points.append([point.x, point.y])
+	var decoration_data: Array = []
+	for rule in resolved_decoration_rules():
+		decoration_data.append(rule.semantic_data())
 	var data := {
 		"id": String(id),
 		"polygon": points,
@@ -168,6 +196,7 @@ func semantic_data() -> Dictionary:
 		"seed": seed,
 		"wall_material_id": String(wall_material_id),
 		"interior_design": interior_design.duplicate(true),
+		"decoration_rules": decoration_data,
 		"custom_attachments": custom_attachments.duplicate(true),
 		"use_double_entrance": use_double_entrance,
 		"wall_panel_width": wall_panel_width,

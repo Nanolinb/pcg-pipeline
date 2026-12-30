@@ -10,7 +10,7 @@ func _run() -> void:
 	var catalog := PCGBuildingComponentCatalog.new()
 	catalog.load_from("res://assets/building_components")
 	_check(catalog.errors.is_empty(), "标准组件应无加载错误")
-	_check(catalog.definitions.size() == 14, "应加载十四份标准组件（含工业附着和开合机库门）")
+	_check(catalog.definitions.size() == 15, "应加载十五份标准组件（含工业附着、开合机库门和空调外机）")
 	var inspector := PCGAssetMeshInspector.new()
 	var debug_shell: Dictionary = PCGBuildingMeshFactory.thick_shell(PackedVector2Array([
 		Vector2(-2, -2), Vector2(2, -2), Vector2(2, 2), Vector2(-2, 2),
@@ -28,7 +28,7 @@ func _run() -> void:
 	_check(plan.validation_errors().is_empty(), "演示平面应通过校验")
 	var generator := PCGBuildingGenerator.new()
 	var result := generator.build_plan(plan, catalog)
-	_check(result["errors"].is_empty(), "完整平面应成功生成")
+	_check(result["errors"].is_empty(), "完整平面应成功生成：%s" % [result["errors"]])
 	_check(result["buildings"].size() == 3, "演示应生成三栋建筑")
 	_check(result["stats"]["components"] > 40, "立面与屋顶应实际实例化标准组件")
 	_check(result["stats"]["triangles"] > 1000, "输出应包含实际三角网格")
@@ -88,6 +88,31 @@ func _run() -> void:
 	_check(_shallow_planters(catalog), "窗下花盆台必须浅且包含植物")
 	_check(_planters_aligned_with_sills(result["root"], catalog), "花盆台必须贴近宿主窗台下方")
 	_check(_clothes_rods_near_sills(result["root"], catalog), "带衣物的晾衣杆必须位于窗台附近而不是窗中")
+	_check(component_ids.get(&"air_conditioner_basic", 0) > 0, "默认立面应包含独立空调外机")
+	_check(_air_conditioners_fit_hosts(result["root"], catalog), "空调外机必须按独立窗台锚点挂载")
+	var no_ac := plan.get_footprint(&"house_l").duplicate(true) as PCGBuildingFootprint
+	no_ac.decoration_rules = no_ac.default_decoration_rules()
+	for rule in no_ac.decoration_rules:
+		if rule.component_id == &"air_conditioner_basic":
+			rule.enabled = false
+	var no_ac_result := generator.build_building(no_ac, plan.master_seed, catalog, plan.footprints)
+	_check(no_ac_result["errors"].is_empty() and _meta_counts(no_ac_result["root"], "component_id").get(&"air_conditioner_basic", 0) == 0,
+		"停用空调类型后不得生成空调外机")
+	var all_ac := no_ac.duplicate(true) as PCGBuildingFootprint
+	for rule in all_ac.decoration_rules:
+		if rule.component_id == &"air_conditioner_basic":
+			rule.enabled = true
+			rule.probability = 1.0
+	var all_ac_result := generator.build_building(all_ac, plan.master_seed, catalog, plan.footprints)
+	_check(all_ac_result["errors"].is_empty() and _meta_counts(all_ac_result["root"], "component_id").get(&"air_conditioner_basic", 0) > 0,
+		"空调密度设为 100% 后必须恢复独立生成")
+	var baseline_ids := _meta_counts(no_ac_result["root"], "component_id")
+	var full_ids := _meta_counts(all_ac_result["root"], "component_id")
+	baseline_ids.erase(&"air_conditioner_basic")
+	full_ids.erase(&"air_conditioner_basic")
+	_check(baseline_ids == full_ids, "调整空调分布不得改变其他装饰的确定性布局：%s / %s" % [baseline_ids, full_ids])
+	no_ac_result["root"].free()
+	all_ac_result["root"].free()
 	var tiny := PCGBuildingFootprint.new()
 	tiny.id = &"tiny_roof"
 	tiny.polygon = PackedVector2Array([Vector2(-0.55, -0.55), Vector2(0.55, -0.55), Vector2(0.55, 0.55), Vector2(-0.55, 0.55)])
@@ -192,15 +217,32 @@ func _run() -> void:
 	await process_frame
 	await physics_frame
 	_check(workbench.building_nodes.size() == 3, "工作台应显示三栋可编辑建筑")
-	_check(workbench.catalog.definitions.size() == 14, "工作台应显示完整标准组件库")
+	_check(workbench.catalog.definitions.size() == 15, "工作台应显示完整标准组件库")
 	_check(not workbench._mode_buttons.has(PCGBuildingPlanEditor.InteractionMode.FOOTPRINT),
 		"旧建筑主体平面模式按钮应被页签替代")
 	_check(workbench.footprint_tab_button.button_pressed and not workbench.skybridge_tab_button.button_pressed,
-		"编辑页签默认应互斥选中主体平面")
+		"一级分类默认应互斥选中建筑")
+	_check(workbench.menu.buttons.size() == 8 and workbench.menu.pages.size() == 8
+		and workbench.menu.pages.building.visible and not workbench.menu.pages.roof.visible,
+		"八个固定分类应只显示当前二级工具")
+	_check(workbench.floors_spin.is_visible_in_tree() and not workbench.attachment_panel.is_visible_in_tree()
+		and not workbench.tension_spin.is_visible_in_tree() and not workbench.road_width_spin.is_visible_in_tree(),
+		"右侧默认只显示当前建筑属性")
 	_check(not workbench.interior_button.disabled, "选中建筑后内部结构入口必须激活")
 	workbench._select_footprint(&"")
 	_check(workbench.interior_button.disabled, "未选中建筑时内部结构入口必须为灰色")
 	workbench._select_footprint(&"house_l")
+	_check(workbench.decoration_panel.get_child_count() > 0, "选中建筑后应显示独立窗外装饰参数")
+	workbench._on_decoration_probability_changed(0.0, &"air_conditioner_basic")
+	_check(_meta_counts(workbench.building_nodes[&"house_l"], "component_id").get(&"air_conditioner_basic", 0) == 0,
+		"窗外装饰密度设为 0%% 应立即移除该类型：%s" % [
+			_meta_counts(workbench.building_nodes[&"house_l"], "component_id")])
+	workbench.undo_redo.undo()
+	_check(is_equal_approx(workbench.plan.get_footprint(&"house_l").resolved_decoration_rules()[-1].probability, 0.2)
+		and _meta_counts(workbench.building_nodes[&"house_l"], "component_id").get(&"air_conditioner_basic", 0) > 0,
+		"撤销窗外装饰密度修改必须恢复组件与默认概率：概率 %s，实例 %s" % [
+			workbench.plan.get_footprint(&"house_l").resolved_decoration_rules()[-1].probability,
+			_meta_counts(workbench.building_nodes[&"house_l"], "component_id")])
 	workbench._toggle_interior_preview()
 	_check(workbench.camera.projection == Camera3D.PROJECTION_ORTHOGONAL
 		and workbench._interior_preview_id == &"house_l"
@@ -241,8 +283,9 @@ func _run() -> void:
 	workbench.undo_redo.undo()
 	workbench.skybridge_tab_button.pressed.emit()
 	_check(workbench.plan_editor.interaction_mode == PCGBuildingPlanEditor.InteractionMode.BRIDGE_NODE
-		and workbench.skybridge_tab_button.button_pressed and not workbench.footprint_tab_button.button_pressed,
-		"廊桥编辑页签应激活桥节点编辑")
+		and workbench.skybridge_tab_button.button_pressed and not workbench.footprint_tab_button.button_pressed
+		and workbench.menu.pages.bridge.visible and not workbench.menu.pages.building.visible,
+		"廊桥分类应进入桥编辑并只显示廊桥工具")
 	workbench._set_editor_mode(PCGBuildingPlanEditor.InteractionMode.BRIDGE_ADD, "增加节点测试")
 	_check(workbench.skybridge_tab_button.button_pressed and not workbench.footprint_tab_button.button_pressed,
 		"增加或减少节点时仍应保持廊桥编辑页签")
@@ -496,8 +539,9 @@ func _run() -> void:
 		and _fused_section(fused, &"fuse_b").floors == 5 and _fused_section(fused, &"fuse_c").floors == 4,
 		"复合建筑继续融合第三栋时必须展开并保留全部来源分区")
 	workbench._open_detail_window()
-	_check(workbench.detail_fusion_button != null and not workbench.detail_separate_button.disabled,
-		"独立细节窗口底部必须提供共享融合与分离按钮")
+	_check(workbench.detail_fusion_button != null and not workbench.detail_separate_button.disabled
+		and workbench.detail_decoration_panel.get_child_count() > 0,
+		"独立细节窗口必须提供共享融合、分离与窗外装饰参数入口")
 	_check(workbench.detail_floors_spin.value == 5.0 and workbench.detail_floors_spin.min_value == 4.0
 		and is_equal_approx(workbench.detail_floor_height_spin.value, fused.floor_height)
 		and workbench.detail_seed_spin.value == fused.seed,
@@ -752,7 +796,9 @@ func _component_layout(building: Node3D) -> Array:
 func _meta_counts(root: Node3D, key: StringName) -> Dictionary:
 	var counts: Dictionary = {}
 	for building in root.get_children():
-		var components := building.get_node("StandardComponents")
+		var components := building as Node if building.name == "StandardComponents" else building.get_node_or_null("StandardComponents")
+		if components == null:
+			continue
 		for component in components.get_children():
 			var value: StringName = component.get_meta(key)
 			counts[value] = int(counts.get(value, 0)) + 1
@@ -768,6 +814,7 @@ func _decoration_overlap_count(root: Node3D, generator: PCGBuildingGenerator,
 		PCGBuildingComponentDefinition.Role.WINDOW_DRYING_ROD,
 		PCGBuildingComponentDefinition.Role.BALCONY,
 		PCGBuildingComponentDefinition.Role.DOUBLE_DOOR,
+		PCGBuildingComponentDefinition.Role.AIR_CONDITIONER,
 	]
 	for building in root.get_children():
 		var records: Array[Dictionary] = []
@@ -800,6 +847,7 @@ func _decorations_have_valid_hosts(root: Node3D) -> bool:
 				PCGBuildingComponentDefinition.Role.AWNING,
 				PCGBuildingComponentDefinition.Role.WINDOW_DRYING_ROD,
 				PCGBuildingComponentDefinition.Role.BALCONY,
+				PCGBuildingComponentDefinition.Role.AIR_CONDITIONER,
 			]:
 				continue
 			var host_id: StringName = component.get_meta("host_window_id", &"")
@@ -854,6 +902,25 @@ func _planters_aligned_with_sills(root: Node3D, catalog: PCGBuildingComponentCat
 			var window_definition := catalog.get_definition(host.get_meta("component_id"))
 			var planter_definition := catalog.get_definition(component.get_meta("component_id"))
 			var expected := host.transform.origin.y - window_definition.size.y * host.transform.basis.y.length() * 0.5 + planter_definition.size.y * 0.35
+			if absf(component.transform.origin.y - expected) > 0.03:
+				return false
+	return true
+
+func _air_conditioners_fit_hosts(root: Node3D, catalog: PCGBuildingComponentCatalog) -> bool:
+	for building in root.get_children():
+		var windows: Dictionary = {}
+		for component in building.get_node("StandardComponents").get_children():
+			if component.get_meta("component_role") == PCGBuildingComponentDefinition.Role.WINDOW:
+				windows[component.get_meta("slot_id", &"")] = component
+		for component in building.get_node("StandardComponents").get_children():
+			if component.get_meta("component_role") != PCGBuildingComponentDefinition.Role.AIR_CONDITIONER:
+				continue
+			var host: MeshInstance3D = windows.get(component.get_meta("host_window_id", &""))
+			if host == null:
+				return false
+			var window_definition := catalog.get_definition(host.get_meta("component_id"))
+			var expected := host.transform.origin.y - window_definition.size.y * host.transform.basis.y.length() * 0.5 \
+				+ catalog.get_definition(component.get_meta("component_id")).size.y * 0.35 + 0.02
 			if absf(component.transform.origin.y - expected) > 0.03:
 				return false
 	return true

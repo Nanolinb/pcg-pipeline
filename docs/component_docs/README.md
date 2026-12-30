@@ -27,6 +27,8 @@
 - `double_door_canopy_basic.md` — 双门出口 · 带遮阳顶
 - `skybridge_basic.md` — 标准廊桥
 - [gate_industrial.md](gate_industrial.md) — 工业机库大门 · 自定义附着
+- [air_conditioner_basic.md](air_conditioner_basic.md) — 窗外空调外机
+- [facade_decoration_rules.md](facade_decoration_rules.md) — 窗外挂载装饰类型与独立密度规则
 
 ### 核心系统
 - [plan_assets.md](plan_assets.md) — 原生方案、资产需求与固定版本回填

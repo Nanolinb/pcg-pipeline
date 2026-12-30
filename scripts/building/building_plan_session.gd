@@ -135,6 +135,12 @@ func _apply_footprint_patch(id: StringName, patch: Dictionary) -> void:
 				sections.append(section.duplicate(true) as PCGBuildingFootprint)
 			footprint.fused_sections = sections
 			continue
+		if key == "decoration_rules":
+			var rules: Array = []
+			for rule in patch[key]:
+				rules.append(rule.duplicate(true))
+			footprint.decoration_rules = rules
+			continue
 		footprint.set(key, _denormalized(patch[key], footprint.get(key)))
 
 func _apply_bridge_patch(id: StringName, patch: Dictionary) -> void:

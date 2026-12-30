@@ -214,18 +214,12 @@ func _build_single(footprint: PCGBuildingFootprint, master_seed: String,
 		var visual := custom.get_child(custom.get_child_count()-1)
 		visual.set_meta("attachment_id",item.id)
 	root.set_meta("custom_attachment_count",custom.get_child_count())
-	var random := PCGDeterministicRng.create_stream(master_seed, {
-		"building": footprint.id, "purpose": &"detail",
-	})
 	var window := catalog.get_definition(footprint.window_component_id)
 	var door := catalog.get_definition(footprint.double_door_component_id) if footprint.use_double_entrance else catalog.get_definition(footprint.door_component_id)
 	var parapet := catalog.get_definition(footprint.parapet_component_id)
 	var corner := catalog.get_definition(footprint.corner_component_id)
-	var awning := catalog.get_definition(footprint.awning_component_id)
 	var roof := catalog.get_definition(footprint.roof_component_id)
 	var roof_drying := catalog.get_definition(footprint.roof_drying_component_id)
-	var balcony := catalog.get_definition(footprint.balcony_component_id)
-	var drying_variants := catalog.in_role(Definition.Role.WINDOW_DRYING_ROD)
 	var hangar := Mount.Hangar.active(footprint)
 	var industrial:bool = hangar and footprint.interior_design.get("use")=="warehouse"
 	var entrance := _choose_entrance(polygon, door, window, footprint.id, obstacles, base_elevation)
@@ -307,26 +301,10 @@ func _build_single(footprint: PCGBuildingFootprint, master_seed: String,
 					"y1": center_y + definition.size.y * scale_factor * 0.5,
 					"open": is_open, "depth": InteriorGenerator.WALL_THICKNESS,
 				})
-				if floor_index == 0:
-					if random.randf() < 0.24 and not industrial:
-						var awning_y := center_y + window.size.y * scale_factor * 0.5 + 0.22
-						count += _add_decoration(components, awning, _facade_transform(a, b, t, awning_y),
-							Vector3.ONE, footprint.id, base_elevation, polygon, edge_index, t, obstacles, occupied, slot_id, diagnostics)
-					continue
-				var choice := random.randf()
-				if industrial: continue
-				var force_balcony: bool = edge_index == entrance.get("edge", -2) and floor_index == 1 and bay == 0
-				if force_balcony or choice < 0.1:
-					var balcony_y := center_y - window.size.y * scale_factor * 0.5 + balcony.size.y * 0.35
-					count += _add_decoration(components, balcony, _facade_transform(a, b, t, balcony_y),
-						Vector3.ONE, footprint.id, base_elevation, polygon, edge_index, t, obstacles, occupied, slot_id, diagnostics)
-				elif choice < 0.34:
-					var drying := drying_variants[(edge_index + floor_index + bay) % drying_variants.size()]
-					var drying_y := center_y - window.size.y * scale_factor * 0.25
-					if drying.geometry == Definition.Geometry.WINDOW_DRYING_CLOTHES:
-						drying_y = center_y - window.size.y * scale_factor * 0.5
-					count += _add_decoration(components, drying, _facade_transform(a, b, t, drying_y),
-						Vector3.ONE, footprint.id, base_elevation, polygon, edge_index, t, obstacles, occupied, slot_id, diagnostics)
+				if not industrial:
+					count += _place_window_decorations(footprint, master_seed, catalog, a, b,
+						edge_index, floor_index, bay, t, center_y, window, scale_factor, components,
+						obstacles, occupied, slot_id, entrance, base_elevation, diagnostics)
 	# 连廊门套由廊桥组件在桥端生成（见 skybridge_generator._append_portal），建筑侧只裁切门洞。
 	if not pitched:
 		var roof_point := _roof_anchor(polygon)
@@ -486,6 +464,44 @@ func _build_single(footprint: PCGBuildingFootprint, master_seed: String,
 	}))
 	root.set_meta("rejected_decorations", diagnostics["rejected"])
 	return {"root": root, "errors": PackedStringArray(), "panels": layout["panels"]}
+
+func _place_window_decorations(footprint: PCGBuildingFootprint, master_seed: String,
+			catalog: PCGBuildingComponentCatalog, a: Vector2, b: Vector2, edge_index: int,
+			floor_index: int, bay: int, t: float, center_y: float,
+			window: PCGBuildingComponentDefinition, window_scale: float, components: Node3D,
+			obstacles: Array, occupied: Array[Dictionary], slot_id: StringName,
+			entrance: Dictionary, base_elevation: float, diagnostics: Dictionary) -> int:
+	var count := 0
+	for rule in footprint.resolved_decoration_rules():
+		if not rule.enabled or not rule.allows_floor(floor_index):
+			continue
+		var definition := catalog.get_definition(rule.component_id)
+		if definition == null or not definition.is_window_decoration():
+			continue
+		var forced: bool = rule.force_first_upper and rule.probability > 0.0 and floor_index == 1 \
+			and edge_index == entrance.get("edge", -2) and bay == 0
+		var random := PCGDeterministicRng.create_stream(master_seed, {
+			"building": footprint.id, "purpose": &"facade_deco", "component": definition.id,
+			"edge": edge_index, "floor": floor_index, "bay": bay,
+		})
+		if not forced and random.randf() > rule.probability:
+			continue
+		var anchor_y := center_y
+		match definition.mount_anchor:
+			Definition.MountAnchor.WINDOW_TOP:
+				anchor_y = center_y + window.size.y * window_scale * 0.5 + definition.size.y * 0.5 + 0.22
+			Definition.MountAnchor.WINDOW_SILL:
+				anchor_y = center_y - window.size.y * window_scale * 0.5 + definition.size.y * 0.35
+			Definition.MountAnchor.WINDOW_LOWER_QUARTER:
+				anchor_y = center_y - window.size.y * window_scale * 0.25
+			Definition.MountAnchor.WINDOW_BOTTOM_FRAME:
+				anchor_y = center_y - window.size.y * window_scale * 0.5
+		var transform := _facade_transform(a, b, t, anchor_y)
+		transform.origin += transform.basis * definition.mount_offset
+		count += _add_decoration(components, definition, transform, Vector3.ONE, footprint.id,
+			base_elevation, footprint.normalized_polygon(), edge_index, t, obstacles, occupied, slot_id,
+			diagnostics)
+	return count
 
 # 结合点在立面上占用的边内区间；exclusions 元素为 connector.exclusion() 的结果。
 const DOORWAY_DEPTH := 0.45

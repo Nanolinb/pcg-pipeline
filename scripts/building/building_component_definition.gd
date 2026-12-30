@@ -17,6 +17,7 @@ enum Role {
 	DOUBLE_DOOR,
 	SKYBRIDGE,
 	GATE,
+	AIR_CONDITIONER,
 }
 
 enum Geometry {
@@ -34,7 +35,10 @@ enum Geometry {
 	SKYBRIDGE,
 	GATE,
 	HANGAR_DOOR,
+	AIR_CONDITIONER,
 }
+
+enum MountAnchor { WINDOW_TOP, WINDOW_SILL, WINDOW_LOWER_QUARTER, WINDOW_BOTTOM_FRAME, WINDOW_CENTER }
 
 @export var id: StringName = &""
 @export var display_name: String = "未命名建筑组件"
@@ -48,8 +52,13 @@ enum Geometry {
 @export var material_id: StringName = &"building/component"
 @export var accent_material_id: StringName = &"building/component_accent"
 @export var custom_mesh: Mesh
+@export var mount_anchor: MountAnchor = MountAnchor.WINDOW_SILL
+@export var mount_offset := Vector3.ZERO
 
 var _generated_mesh: Mesh
+
+func is_window_decoration() -> bool:
+	return role in [Role.AWNING, Role.WINDOW_DRYING_ROD, Role.BALCONY, Role.AIR_CONDITIONER]
 
 func get_mesh() -> Mesh:
 	if custom_mesh != null:

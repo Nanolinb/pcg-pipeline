@@ -14,3 +14,4 @@ color = Color(0.27, 0.3, 0.3, 1)
 accent_color = Color(0.28, 0.48, 0.62, 1)
 material_id = &"building/facade/drying_rod"
 accent_material_id = &"building/facade/drying_clothes"
+mount_anchor = 3

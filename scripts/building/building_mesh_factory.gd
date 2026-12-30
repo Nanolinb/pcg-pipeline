@@ -46,6 +46,8 @@ static func component(definition) -> ArrayMesh:
 			return _balcony(definition.size)
 		definition.Geometry.DOUBLE_DOOR:
 			return _double_door(definition.size, definition.frame_width)
+		definition.Geometry.AIR_CONDITIONER:
+			return _air_conditioner(definition.size)
 		definition.Geometry.GATE:
 			return _industrial_gate(definition.size, definition.frame_width)
 		definition.Geometry.SKYBRIDGE:
@@ -578,6 +580,24 @@ static func _roof_drying_rack(size: Vector3) -> ArrayMesh:
 	for z in [-0.32, 0.32]:
 		parts.append({"size": Vector3(size.x * 0.88, 0.05, 0.05), "center": Vector3(0.0, size.y * 0.45, size.z * z)})
 	return MeshBuildUtil.boxes(parts)
+
+static func _air_conditioner(size: Vector3) -> ArrayMesh:
+	var body := MeshBuildUtil.boxes([
+		{"size": size, "center": Vector3.ZERO},
+		{"size": Vector3(size.x * 0.12, size.y * 0.18, size.z * 0.45),
+			"center": Vector3(-size.x * 0.3, -size.y * 0.55, -size.z * 0.12)},
+		{"size": Vector3(size.x * 0.12, size.y * 0.18, size.z * 0.45),
+			"center": Vector3(size.x * 0.3, -size.y * 0.55, -size.z * 0.12)},
+	])
+	var grille_parts: Array = []
+	for index in 7:
+		grille_parts.append({
+			"size": Vector3(size.x * 0.055, size.y * 0.68, 0.018),
+			"center": Vector3((float(index) - 3.0) * size.x * 0.105, 0.0, size.z * 0.5 + 0.012),
+		})
+	var grille := MeshBuildUtil.boxes(grille_parts)
+	body.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, grille.surface_get_arrays(0))
+	return body
 
 static func _window_drying(size: Vector3, clothes: bool) -> ArrayMesh:
 	var rod_y := size.y * 0.32 if clothes else 0.0

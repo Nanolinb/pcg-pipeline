@@ -1,0 +1,18 @@
+[gd_resource type="Resource" script_class="PCGBuildingComponentDefinition" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/building/building_component_definition.gd" id="1"]
+
+[resource]
+script = ExtResource("1")
+id = &"air_conditioner_basic"
+display_name = "窗外空调外机"
+category = "窗外装饰"
+role = 12
+geometry = 14
+size = Vector3(0.85, 0.55, 0.42)
+color = Color(0.72, 0.74, 0.7, 1)
+accent_color = Color(0.19, 0.24, 0.26, 1)
+material_id = &"building/air_conditioner/body"
+accent_material_id = &"building/air_conditioner/grille"
+mount_anchor = 1
+mount_offset = Vector3(0, 0, 0.02)

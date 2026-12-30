@@ -11,6 +11,7 @@ const Gizmos = preload("res://scripts/building/skybridge_gizmos.gd")
 const MeshBuildUtil = preload("res://addons/pcg_shared/mesh_build_util.gd")
 const InteriorGen = preload("res://scripts/building/building_interior_generator.gd")
 const DetailWindow = preload("res://scripts/building/building_detail_window.gd")
+const DecorationRule = preload("res://scripts/building/facade_decoration_rule.gd")
 const Attach = preload("res://scripts/building/wall_attach.gd")
 const AttachGizmos = preload("res://scripts/building/wall_attach_gizmos.gd")
 const RoadController = preload("res://scripts/building/road_controller.gd")
@@ -125,6 +126,9 @@ var detail_selected_label: Label
 var detail_floors_spin: SpinBox
 var detail_floor_height_spin: SpinBox
 var detail_seed_spin: SpinBox
+var decoration_panel: VBoxContainer
+var detail_decoration_panel: VBoxContainer
+var _decoration_controls_updating := false
 var fusion_mode_option: OptionButton
 var detail_fusion_mode_option: OptionButton
 var fusion_height_mode: int = 0
@@ -511,6 +515,9 @@ func _build_inspector(canvas: CanvasLayer, right_scroll: ScrollContainer) -> voi
 	seed_spin = _spin_row(right, "细节种子", 0.0, 9999.0, 1.0)
 	seed_spin.value_changed.connect(_on_seed_changed)
 	_add_hint(right, "种子修改后立即自动重建，无需应用按钮。\n每栋建筑使用独立随机流，不影响其他建筑。")
+	decoration_panel = VBoxContainer.new()
+	decoration_panel.add_theme_constant_override("separation", 8)
+	right.add_child(decoration_panel)
 	right = menu.section(root,["facade"])
 	mount_editor.setup(self,canvas,right)
 	attachment_panel = VBoxContainer.new()
@@ -752,6 +759,9 @@ func _open_detail_window() -> void:
 		detail_seed_spin = _spin_row(inspector, "细节种子", 0.0, 9999.0, 1.0)
 		detail_seed_spin.value_changed.connect(_on_seed_changed)
 		_add_hint(inspector, "与主窗口右侧参数及撤销历史共享。\n复合建筑保留各分区层高和种子，只统一调整总楼层数。")
+		detail_decoration_panel = VBoxContainer.new()
+		detail_decoration_panel.add_theme_constant_override("separation", 8)
+		inspector.add_child(detail_decoration_panel)
 		_add_heading(inspector, "编辑模式")
 		var mode_tabs := HBoxContainer.new()
 		mode_tabs.add_theme_constant_override("separation", 6)
@@ -1722,6 +1732,7 @@ func _update_inspector() -> void:
 		fuse_panels_button.disabled = not enabled or composite or footprint.wall_panels_fused
 	interior_button.disabled = not enabled or selected_ids.size() != 1
 	interior_button.text = "退出内部结构查看" if not _interior_preview_id.is_empty() else "侧视查看内部"
+	_update_decoration_controls(footprint)
 	if not enabled:
 		selected_label.text = "未选择建筑"
 		if detail_selected_label != null:
@@ -1948,6 +1959,106 @@ func _on_fuse_panels_confirmed() -> void:
 		return
 	_change_parameter("wall_panels_fused", true)
 	status_label.text = "已确认并融合 %s 的整栋墙板：恢复 DerivedSolid 显示；未合并建筑轮廓，平面、组件与廊桥不变，可撤销。" % selected_id
+
+func _update_decoration_controls(footprint: PCGBuildingFootprint) -> void:
+	if decoration_panel == null:
+		return
+	_decoration_controls_updating = true
+	for panel in [decoration_panel, detail_decoration_panel]:
+		if panel == null:
+			continue
+		for child in panel.get_children():
+			panel.remove_child(child)
+			child.queue_free()
+		_add_heading(panel, "窗外挂载装饰")
+		if footprint == null:
+			_add_hint(panel, "选中建筑后可调整类型与分布密度。")
+			continue
+		_add_hint(panel, "各类型独立抽样；0% 不生成，100% 尽量生成。\n修改后立即重建当前建筑并支持撤销。")
+		for rule in _decoration_rule_entries(footprint):
+			var definition := catalog.get_definition(rule.component_id)
+			if definition == null:
+				continue
+			var row := HBoxContainer.new()
+			row.add_theme_constant_override("separation", 5)
+			panel.add_child(row)
+			var enabled := CheckBox.new()
+			enabled.button_pressed = rule.enabled
+			enabled.focus_mode = Control.FOCUS_NONE
+			enabled.tooltip_text = "启用或停用该窗外装饰类型"
+			enabled.toggled.connect(_on_decoration_enabled_changed.bind(rule.component_id))
+			row.add_child(enabled)
+			var label := Label.new()
+			label.text = definition.display_name
+			label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			label.add_theme_font_size_override("font_size", 13)
+			row.add_child(label)
+			var probability := SpinBox.new()
+			probability.min_value = 0.0
+			probability.max_value = 100.0
+			probability.step = 1.0
+			probability.suffix = "%"
+			probability.value = rule.probability * 100.0
+			probability.custom_minimum_size.x = 86.0
+			probability.value_changed.connect(_on_decoration_probability_changed.bind(rule.component_id))
+			row.add_child(probability)
+		_button(panel, "恢复默认分布", _reset_decoration_rules)
+	_decoration_controls_updating = false
+
+func _decoration_rule_entries(footprint: PCGBuildingFootprint) -> Array:
+	var entries := footprint.resolved_decoration_rules().duplicate()
+	var existing: Dictionary = {}
+	for rule in entries:
+		existing[rule.component_id] = true
+	for definition in catalog.decoration_definitions():
+		if existing.has(definition.id):
+			continue
+		var rule := DecorationRule.new()
+		rule.component_id = definition.id
+		rule.floor_scope = DecorationRule.FloorScope.UPPER
+		rule.probability = 0.2
+		entries.append(rule)
+	return entries
+
+func _decoration_rule_after_edit(component_id: StringName, field: StringName, value: Variant) -> Array:
+	var footprint := plan.get_footprint(selected_id)
+	if footprint == null:
+		return []
+	var rules := footprint.resolved_decoration_rules()
+	var edited: Array = []
+	var found := false
+	for rule in rules:
+		var copy := rule.duplicate(true) as DecorationRule
+		if copy.component_id == component_id:
+			copy.set(field, value)
+			found = true
+		edited.append(copy)
+	if not found:
+		var addition := DecorationRule.new()
+		addition.component_id = component_id
+		addition.floor_scope = DecorationRule.FloorScope.UPPER
+		addition.probability = 0.2
+		addition.set(field, value)
+		edited.append(addition)
+	return edited
+
+func _on_decoration_enabled_changed(value: bool, component_id: StringName) -> void:
+	if _decoration_controls_updating:
+		return
+	_change_parameter("decoration_rules", _decoration_rule_after_edit(component_id, &"enabled", value))
+
+func _on_decoration_probability_changed(value: float, component_id: StringName) -> void:
+	if _decoration_controls_updating:
+		return
+	_change_parameter("decoration_rules",
+		_decoration_rule_after_edit(component_id, &"probability", clampf(value / 100.0, 0.0, 1.0)))
+
+func _reset_decoration_rules() -> void:
+	var footprint := plan.get_footprint(selected_id)
+	if footprint == null:
+		return
+	_change_parameter("decoration_rules", footprint.default_decoration_rules())
+	status_label.text = "已恢复默认窗外装饰类型与分布密度。"
 
 func _change_parameter(property: StringName, value: Variant) -> void:
 	var footprint := plan.get_footprint(selected_id)
@@ -2259,6 +2370,9 @@ func _footprint_snapshot(footprint: PCGBuildingFootprint) -> Dictionary:
 	var sections: Array = []
 	for section in footprint.fused_sections:
 		sections.append(section.duplicate(true))
+	var decoration_rules: Array = []
+	for rule in footprint.decoration_rules:
+		decoration_rules.append(rule.duplicate(true))
 	return {
 		"polygon": footprint.polygon.duplicate(), "handles": footprint.handles.duplicate(),
 		"mounts":footprint.mounts.duplicate(true), "interior_design": footprint.interior_design.duplicate(true), "floors": footprint.floors,
@@ -2270,6 +2384,7 @@ func _footprint_snapshot(footprint: PCGBuildingFootprint) -> Dictionary:
 		"fused_floor_offsets": Array(footprint.fused_floor_offsets),
 		"fused_min_floors": footprint.fused_min_floors,
 		"fused_uniform_floors": footprint.fused_uniform_floors,
+		"decoration_rules": decoration_rules,
 	}
 
 func _register_footprint_action(name: String, id: StringName, before: Dictionary, after: Dictionary, merge_key: StringName = &"") -> void:
@@ -2720,7 +2835,7 @@ func _delete_selected_attachment() -> void:
 	_sync_attachment_views()
 
 func _role_name(role: int) -> String:
-	return ["立面窗", "入口", "屋顶边线", "墙角", "立面出挑", "屋顶设备", "屋顶晾衣", "窗外晾衣", "小阳台", "双门入口", "廊桥", "自定义大门"][role]
+	return ["立面窗", "入口", "屋顶边线", "墙角", "立面出挑", "屋顶设备", "屋顶晾衣", "窗外晾衣", "小阳台", "双门入口", "廊桥", "自定义大门", "空调外机"][role]
 
 func _input(event: InputEvent) -> void:
 	if _road_input(event):

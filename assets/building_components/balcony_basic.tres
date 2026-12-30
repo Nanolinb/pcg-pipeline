@@ -14,3 +14,4 @@ color = Color(0.34, 0.3, 0.25, 1)
 accent_color = Color(0.22, 0.42, 0.2, 1)
 material_id = &"building/facade/balcony"
 accent_material_id = &"building/facade/plants"
+mount_anchor = 1

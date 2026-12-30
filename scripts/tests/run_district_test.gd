@@ -43,9 +43,15 @@ func _run():
 func _demand():
 	var batch := build.batch
 	print("DEMO: ",batch.instances," instances, ",batch.requirements.size()," groups")
-	check(batch.instances==965 and batch.requirements.size()==24,"demo golden")
+	check(batch.instances==916 and batch.requirements.size()==25,"demo golden")
 	check(batch.errors.is_empty(),"L0 valid")
 	var ids := {}
+	var has_air_conditioner := false
+	for group in batch.requirements:
+		for key in group.slots:
+			if String(key).contains("air_conditioner_basic"):
+				has_air_conditioner = true
+	check(has_air_conditioner,"air conditioner demand group")
 	for group in batch.requirements:
 		for key in group.slots:
 			check(not ids.has(key),"unique "+key)
@@ -56,11 +62,11 @@ func _demand():
 	var clean := Build.Demand.new()
 	var preview := clean.forecast(build.entries,d)
 	var created := clean.handoff(preview,tmp)
-	check(created.error=="" and created.count==24,"write real L0 files "+created.error)
+	check(created.error=="" and created.count==25,"write real L0 files "+created.error)
 	clean.tasks = store.list_tasks(tmp)
-	check(store.last_report.is_empty() and clean.tasks.size()==24,"reload L0")
+	check(store.last_report.is_empty() and clean.tasks.size()==25,"reload L0")
 	check(clean.forecast(build.entries,d).drafts.is_empty(),"reuse")
-	check(clean.handoff(preview,tmp).error!="" and store.list_tasks(tmp).size()==24,"prevent duplicate")
+	check(clean.handoff(preview,tmp).error!="" and store.list_tasks(tmp).size()==25,"prevent duplicate")
 	if not clean.tasks.is_empty():
 		clean.tasks[0].status = &"rejected"
 		check(clean.forecast(build.entries,d).drafts.size()==1,"rejected is missing")

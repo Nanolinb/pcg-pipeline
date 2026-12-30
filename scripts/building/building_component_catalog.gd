@@ -52,6 +52,13 @@ func in_role(role: Definition.Role) -> Array[PCGBuildingComponentDefinition]:
 			result.append(definition)
 	return result
 
+func decoration_definitions() -> Array[PCGBuildingComponentDefinition]:
+	var result: Array[PCGBuildingComponentDefinition] = []
+	for definition in definitions:
+		if definition.is_window_decoration():
+			result.append(definition)
+	return result
+
 func binding_errors(footprint: PCGBuildingFootprint) -> PackedStringArray:
 	var issues := PackedStringArray()
 	var bindings := [
@@ -73,5 +80,11 @@ func binding_errors(footprint: PCGBuildingFootprint) -> PackedStringArray:
 			issues.append("%s：组件 %s 的角色不匹配。" % [footprint.id, binding[0]])
 	if in_role(Definition.Role.WINDOW_DRYING_ROD).is_empty():
 		issues.append("%s：缺少窗外晾衣杆组件。" % footprint.id)
+	for rule in footprint.resolved_decoration_rules():
+		var definition := get_definition(rule.component_id)
+		if definition == null:
+			issues.append("%s：窗外装饰组件不存在 %s。" % [footprint.id, rule.component_id])
+		elif not definition.is_window_decoration():
+			issues.append("%s：组件 %s 不允许作为窗外装饰。" % [footprint.id, rule.component_id])
 	issues.append_array(preload("res://scripts/building/wall_attach.gd").validation_errors(footprint,self))
 	return issues
