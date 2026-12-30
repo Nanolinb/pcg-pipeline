@@ -354,6 +354,16 @@ func _build_ui() -> void:
 	plan_editor = _make_plan_editor()
 	left_layout.add_child(plan_editor)
 	_install_view_controls(plan_editor)
+	var detail_entry := Button.new()
+	detail_entry.name = "OpenDetailEditor"
+	detail_entry.text = "放大编辑"
+	detail_entry.tooltip_text = "打开独立顶视图编辑窗口，与主窗口共享选择和撤销记录"
+	detail_entry.focus_mode = Control.FOCUS_NONE
+	detail_entry.position = Vector2(8, 8)
+	detail_entry.custom_minimum_size = Vector2(88, 32)
+	detail_entry.add_theme_color_override("font_color", Color("8ee9d0"))
+	detail_entry.pressed.connect(_open_detail_window)
+	plan_editor.add_child(detail_entry)
 	_add_hint(left_layout, "拖边移墙 · 双击加点 · 选点开手柄 · 滚轮缩放")
 	plan_hint = left_layout.get_child(-1)
 	tool_scroll = ScrollContainer.new()
@@ -410,10 +420,13 @@ func _build_tools() -> void:
 	interior_button.disabled = true
 	_button(interior,"＋ 添加三层办公楼示例",floor_tools.example)
 	var facade: VBoxContainer = menu.pages.facade
+	var edit_deco := _button(facade, "窗外装饰 · 空调外机等", _show_decoration_rules)
+	edit_deco.name = "EditWindowDecorations"
+	edit_deco.add_theme_color_override("font_color",Color("8ee9d0"))
 	_add_hint(facade,"右栏手动门窗可开洞。下方仅贴墙展示，自动门窗会避让。")
 	var names := PackedStringArray()
 	for definition in catalog.definitions:
-		if definition.id == &"hangar_door_basic": continue
+		if definition.id == &"hangar_door_basic" or definition.is_window_decoration(): continue
 		if definition.role in [PCGBuildingComponentDefinition.Role.GATE,PCGBuildingComponentDefinition.Role.DOOR,PCGBuildingComponentDefinition.Role.DOUBLE_DOOR]:
 			_button(facade,"放置 · "+definition.display_name.replace(" · 自定义附着",""),_begin_attachment_placement.bind(String(definition.id)))
 		else:
@@ -515,9 +528,6 @@ func _build_inspector(canvas: CanvasLayer, right_scroll: ScrollContainer) -> voi
 	seed_spin = _spin_row(right, "细节种子", 0.0, 9999.0, 1.0)
 	seed_spin.value_changed.connect(_on_seed_changed)
 	_add_hint(right, "种子修改后立即自动重建，无需应用按钮。\n每栋建筑使用独立随机流，不影响其他建筑。")
-	decoration_panel = VBoxContainer.new()
-	decoration_panel.add_theme_constant_override("separation", 8)
-	right.add_child(decoration_panel)
 	right = menu.section(root,["facade"])
 	mount_editor.setup(self,canvas,right)
 	attachment_panel = VBoxContainer.new()
@@ -535,6 +545,9 @@ func _build_inspector(canvas: CanvasLayer, right_scroll: ScrollContainer) -> voi
 		pair[0].value_changed.connect(_on_attachment_value_changed.bind(pair[1]))
 	_button(attachment_panel,"删除选中附着",_delete_selected_attachment)
 	attachment_panel.hide()
+	decoration_panel = menu.section(root,["building","interior","roof","facade"])
+	decoration_panel.add_theme_constant_override("separation", 8)
+	right = menu.section(root,["facade"])
 	_add_heading(right, "墙板与融合")
 	panel_preview_check = CheckBox.new()
 	panel_preview_check.text = "墙板单元预览"
@@ -725,9 +738,21 @@ func _open_detail_window() -> void:
 		var content := VBoxContainer.new()
 		content.add_theme_constant_override("separation", 10)
 		margin.add_child(content)
+		var mode_tabs := HBoxContainer.new()
+		mode_tabs.add_theme_constant_override("separation", 6)
+		content.add_child(mode_tabs)
+		var tab_group := ButtonGroup.new()
+		detail_footprint_tab_button = _editor_tab(mode_tabs, "主体平面", tab_group)
+		detail_footprint_tab_button.pressed.connect(func(): _set_editor_mode(
+			PCGBuildingPlanEditor.InteractionMode.FOOTPRINT, "主体平面：拖动建筑或轮廓节点，编辑非标准楼栋。"))
+		detail_skybridge_tab_button = _editor_tab(mode_tabs, "廊桥编辑", tab_group)
+		detail_skybridge_tab_button.pressed.connect(func(): _set_editor_mode(
+			PCGBuildingPlanEditor.InteractionMode.BRIDGE_NODE, "廊桥编辑：选择桥节点、结合点或贝塞尔手柄。"))
 		detail_zoom_label = Label.new()
+		detail_zoom_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		detail_zoom_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 		detail_zoom_label.add_theme_color_override("font_color", Color("9fc4ce"))
-		content.add_child(detail_zoom_label)
+		mode_tabs.add_child(detail_zoom_label)
 		var workspace := HBoxContainer.new()
 		workspace.size_flags_vertical = Control.SIZE_EXPAND_FILL
 		workspace.add_theme_constant_override("separation", 10)
@@ -762,17 +787,6 @@ func _open_detail_window() -> void:
 		detail_decoration_panel = VBoxContainer.new()
 		detail_decoration_panel.add_theme_constant_override("separation", 8)
 		inspector.add_child(detail_decoration_panel)
-		_add_heading(inspector, "编辑模式")
-		var mode_tabs := HBoxContainer.new()
-		mode_tabs.add_theme_constant_override("separation", 6)
-		inspector.add_child(mode_tabs)
-		var tab_group := ButtonGroup.new()
-		detail_footprint_tab_button = _editor_tab(mode_tabs, "主体平面", tab_group)
-		detail_footprint_tab_button.pressed.connect(func(): _set_editor_mode(
-			PCGBuildingPlanEditor.InteractionMode.FOOTPRINT, "主体平面：拖动建筑或轮廓节点，编辑非标准楼栋。"))
-		detail_skybridge_tab_button = _editor_tab(mode_tabs, "廊桥编辑", tab_group)
-		detail_skybridge_tab_button.pressed.connect(func(): _set_editor_mode(
-			PCGBuildingPlanEditor.InteractionMode.BRIDGE_NODE, "廊桥编辑：选择桥节点、结合点或贝塞尔手柄。"))
 		_add_heading(inspector, "融合规则（下次融合）")
 		detail_fusion_mode_option = _make_fusion_mode_option()
 		inspector.add_child(detail_fusion_mode_option)
@@ -816,12 +830,18 @@ func _open_detail_window() -> void:
 	detail_plan_editor.set_interaction_mode(plan_editor.interaction_mode)
 	detail_plan_editor.selected_bridge_id = plan_editor.selected_bridge_id
 	detail_plan_editor.selected_node_index = plan_editor.selected_node_index
-	detail_plan_editor.fit_to_content()
+	if not detail_window.visible:
+		detail_plan_editor.fit_to_content()
 	_set_editor_mode(plan_editor.interaction_mode, status_label.text, "bridge" if menu.current=="bridge" else "building")
 	_update_node_editor()
 	_update_inspector()
 	_update_fusion_button()
+	if detail_window.mode == Window.MODE_MINIMIZED:
+		detail_window.mode = Window.MODE_WINDOWED
 	detail_window.show()
+	if DisplayServer.get_name() != "headless":
+		detail_window.move_to_foreground()
+		detail_window.grab_focus()
 	status_label.text = "已打开独立细节窗口；两个视图共享平面、操作按钮与编辑历史。"
 
 func _on_detail_edit_shortcut(event: InputEvent) -> void:
@@ -1960,6 +1980,14 @@ func _on_fuse_panels_confirmed() -> void:
 	_change_parameter("wall_panels_fused", true)
 	status_label.text = "已确认并融合 %s 的整栋墙板：恢复 DerivedSolid 显示；未合并建筑轮廓，平面、组件与廊桥不变，可撤销。" % selected_id
 
+func _show_decoration_rules() -> void:
+	_cancel_placement()
+	selected_attachment_id = ""
+	selected_attachment_building_id = &""
+	_sync_attachment_views()
+	menu.inspector.ensure_control_visible(decoration_panel)
+	status_label.text = "选中建筑后，在右侧调整每种窗外装饰的开关与生成概率。"
+
 func _update_decoration_controls(footprint: PCGBuildingFootprint) -> void:
 	if decoration_panel == null:
 		return
@@ -1980,6 +2008,7 @@ func _update_decoration_controls(footprint: PCGBuildingFootprint) -> void:
 			if definition == null:
 				continue
 			var row := HBoxContainer.new()
+			row.name = String(rule.component_id)
 			row.add_theme_constant_override("separation", 5)
 			panel.add_child(row)
 			var enabled := CheckBox.new()
@@ -2517,6 +2546,10 @@ func _road_input(event: InputEvent) -> bool:
 	if not road_drawing or not event is InputEventMouseButton or not event.pressed:
 		return false
 	var in_plan := plan_editor.get_global_rect().has_point(event.position)
+	if in_plan:
+		for control in plan_editor.get_children():
+			if control is Control and control.is_visible_in_tree() and control.get_global_rect().has_point(event.position) and (control is Button or control is HBoxContainer):
+				return false
 	if not in_plan and _over_ui(event.position):
 		return false
 	if event.button_index==MOUSE_BUTTON_RIGHT or event.button_index==MOUSE_BUTTON_LEFT and event.double_click:
@@ -3039,8 +3072,6 @@ func _over_ui(position: Vector2) -> bool:
 	if plan_editor.get_global_rect().has_point(position):
 		return true
 	if right_panel != null and right_panel.get_global_rect().has_point(position):
-		return true
-	if detail_plan_editor != null and detail_plan_editor.get_global_rect().has_point(position):
 		return true
 	return false
 
