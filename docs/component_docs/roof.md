@@ -2,13 +2,15 @@
 
 ## 目标
 
+有跨层机库门时，拱顶和坡顶的中央净空一直通到屋面。封闭模式暂时移除檐口封板，阁楼模式的楼板同步裁切。降回单层门后按原屋顶参数重建。
+
 在街区工坊中选楼栋，打开「屋顶 → 选择屋顶形状」，按剖面图示选择平顶、单坡、双坡、四坡、锯齿或拱形顶。改脊高、坡向、出檐或跨数，查看总高。默认保留层高，锁总高并解除层高锁时由总高反推层高。两个都锁住时阻止冲突修改。
 
 在「地图 → 地图示例与草稿」里试用六类屋顶示例。后排是平顶、单坡、双坡阁楼，前排是四坡、锯齿、拱形机库。选中楼栋，打开「屋顶 → 划分屋面」，左图可拖任意直线分区，按 Shift 重画选中分界，点选区域切换局部屋型，右侧选择空间模式。阁楼的橙色区域表示上行梯所在位置，出口前方保留 2.4 米，手绘梯冲突会保留原方案。
 
 GeoJSON 扩展字段 pcg_space 可填 closed、open、attic。roof:height 表示檐线到屋顶最高点的米数。默认按用途建议空间，可在单栋编辑器改写。
 
-[六类屋顶实机图](https://github.com/Nanolinb/pcg-pipeline/blob/codex/district-workbench/docs/screenshots/roof-gallery.png) · [屋顶编辑器](https://github.com/Nanolinb/pcg-pipeline/blob/codex/district-workbench/docs/screenshots/roof-editor.png)
+[六类屋顶实机图](https://github.com/Nanolinb/pcg-pipeline/blob/main/docs/screenshots/roof-gallery.png) · [屋顶编辑器](https://github.com/Nanolinb/pcg-pipeline/blob/main/docs/screenshots/roof-editor.png)
 
 ## 修改记录
 
@@ -32,16 +34,20 @@ GeoJSON 扩展字段 pcg_space 可填 closed、open、attic。roof:height 表示
 
 - 在「导入地图」点击「试用六类屋顶示例」，缺高度时确认用途，点击「预估资产变化」比较构件实例和规格。正式清单另列各屋型面积、楼板、阁楼板和跨翼梯段。刷新库存后缺失版本回到白盒，保留绑定记录。
 - 按实际挂件包围盒筛选邻楼，重放挂点碰撞检查避免无效重建。100 栋起，180 米外简化室内和附着显示。500 栋合成机库图形窗口首次提交约 4.24 秒，单栋更新的比对及提交合计约 318 毫秒。
-- Godot 4.6.2 隔离冷导入，无界面 21 组、图形 8 组、街区 MCP 通过，含地图与屋顶 100 项。启动器、表面和管道窗口均能启动。图片识别限高反差输入，复杂内院、任意屋面分区和整楼通行仍待扩展。详见 [验收范围与实测记录](https://github.com/Nanolinb/pcg-pipeline/blob/codex/district-workbench/docs/map_roof_acceptance.md)。
+- Godot 4.6.2 隔离冷导入，无界面 21 组、图形 8 组、街区 MCP 通过，含地图与屋顶 100 项。启动器、表面和管道窗口均能启动。图片识别限高反差输入，复杂内院、任意屋面分区和整楼通行仍待扩展。详见 [验收范围与实测记录](https://github.com/Nanolinb/pcg-pipeline/blob/main/docs/map_roof_acceptance.md)。
 
 ### 2026-12-24 · 阶段 06 复验 · 斜向分界、局部屋型与接缝
 
 - 选择坡顶，拖线可连续切分，支持最多 12 条直线。选中分界后改比例或按 Shift 重画，移除分界可局部合并。点选区域设置独立屋型。分区沿用整体脊高和坡向。拆分继承原区屋型，移除分界后按最大重叠面积选择原区样式，切到整片或自动时重置局部覆盖。
 - 递归识别旋转凹角，按相邻高度差补接缝。单片出檐增加底面。按局部类型汇总屋面面积。修改后原方案版本变化会阻止提交。
-- 真实窗口专项含 OCR 共 88 项通过。旋转 L 形、配房扩宽、交叉斜线、四区三屋型、600 平方米投影、碰撞面数、保存重开及移界合并。查看[编辑器截图](https://github.com/Nanolinb/pcg-pipeline/blob/codex/district-workbench/docs/screenshots/roof-zones.png)。
+- 真实窗口专项含 OCR 共 88 项通过。旋转 L 形、配房扩宽、交叉斜线、四区三屋型、600 平方米投影、碰撞面数、保存重开及移界合并。查看[编辑器截图](https://github.com/Nanolinb/pcg-pipeline/blob/main/docs/screenshots/roof-zones.png)。
 
 ### 2026-12-24 · 阶段 07 复验 · 阁楼出口与廊桥入口
 
 - 在「屋顶结构」选可进入阁楼。预览和生成都按梯段全宽检查出口前方 2.4 m（含 1.2 m 平台）的 2 m 净高，自动梯尝试反向及沿墙移位。
 - 通往阁楼的楼层按廊桥结合点宽度向内留 1.4 m。手绘梯、墙或下层梯洞冲突时提示并保留原方案。移除结合点后释放避让区。该范围用于入口局部检查，不能保证室内所有房间可达。
 - 验证：连接点增删、自动梯改位、手绘梯保护通过。Godot 物理射线核对阁楼梯及出口 75 点、跨翼直梯 42 点和折返梯 78 点的落脚面与净空，未发现阻挡。
+
+### 2026-12-29 · 多层窗户与机库挑空
+
+跨层机库保留拱顶及其碰撞，移除阻断挑空的水平封板。

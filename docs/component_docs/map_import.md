@@ -20,7 +20,7 @@
 2. 可选在线查询、GeoJSON 或本地图片。图片先核对比例和北向，缺少高度时确认街区类型。橙色推测建筑可逐栋排除。原始照片、街景、阴影复杂或低反差卫星图需要人工描校。
 3. 选择「预估资产变化」对比本次选取带来的实例、规格和程序面变化。确认后可用 ⌘/Ctrl+Z 整批撤销。再次导入选「增量更新」，尽量保持同一来源 ID。密集街区建议按街区分批确认。
 
-[查看实际导入窗口](https://github.com/Nanolinb/pcg-pipeline/blob/codex/district-workbench/docs/screenshots/map-import.png)
+[查看实际导入窗口](https://github.com/Nanolinb/pcg-pipeline/blob/main/docs/screenshots/map-import.png)
 
 ## 修改记录
 
@@ -69,7 +69,7 @@
 
 - 在「导入地图」点击「试用六类屋顶示例」，缺高度时确认用途，点击「预估资产变化」比较构件实例和规格。正式清单另列各屋型面积、楼板、阁楼板和跨翼梯段。刷新库存后缺失版本回到白盒，保留绑定记录。
 - 按实际挂件包围盒筛选邻楼，重放挂点碰撞检查避免无效重建。100 栋起，180 米外简化室内和附着显示。500 栋合成机库图形窗口首次提交约 4.24 秒，单栋更新的比对及提交合计约 318 毫秒。
-- Godot 4.6.2 隔离冷导入，无界面 21 组、图形 8 组、街区 MCP 通过，含地图与屋顶 100 项。启动器、表面和管道窗口均能启动。图片识别限高反差输入，复杂内院、任意屋面分区和整楼通行仍待扩展。详见 [验收范围与实测记录](https://github.com/Nanolinb/pcg-pipeline/blob/codex/district-workbench/docs/map_roof_acceptance.md)。
+- Godot 4.6.2 隔离冷导入，无界面 21 组、图形 8 组、街区 MCP 通过，含地图与屋顶 100 项。启动器、表面和管道窗口均能启动。图片识别限高反差输入，复杂内院、任意屋面分区和整楼通行仍待扩展。详见 [验收范围与实测记录](https://github.com/Nanolinb/pcg-pipeline/blob/main/docs/map_roof_acceptance.md)。
 
 ### 2026-12-24 · 阶段 01–02 复验 · 多内院、桥端与错层出口
 
@@ -107,7 +107,7 @@
 
 选择双院工坊，用「内院 · 拆为楼翼」查看院界，修改一翼、存盘重开、重组整栋。外周轮廓未编辑时沿用原墙边编号，保留整栋的屋型、用途、种子及各翼后续的手改。需补回旧版待核对楼栋时，选择相同来源和「增量更新」。只有成功导入且原编号、几何、属性和来源均相同的普通失败记录会清理。编号冲突仍保留。
 
-[导入界面](https://github.com/Nanolinb/pcg-pipeline/blob/codex/district-workbench/docs/screenshots/map-courtyards.png) · [测试和限制](https://github.com/Nanolinb/pcg-pipeline/blob/codex/district-workbench/docs/map_roof_acceptance.md)
+[导入界面](https://github.com/Nanolinb/pcg-pipeline/blob/main/docs/screenshots/map-courtyards.png) · [测试和限制](https://github.com/Nanolinb/pcg-pipeline/blob/main/docs/map_roof_acceptance.md)
 
 外墙每条边向内平移 0.18 m，相邻边求交并保留相同编号。近共线的控制点不再因偏移库额外生成转角而失配。楼板、隔墙贴边、模板房间裁切和室内视图使用同一套内边界。退距后房间分裂、内边翻向、自交或极尖转角仍待核对。三个方向验证双面射线、开口贯通、UV、UV2、切线和颜色通道。
 

@@ -50,7 +50,7 @@ static func apply(plan: PCGBuildingPlan,road: PCGGroundRoad,policy: String) -> D
 	return {"ok":conflicts.is_empty(),"plan":next,"conflicts":conflicts,"moved":moved}
 
 static func protected_building(plan: PCGBuildingPlan,f: PCGBuildingFootprint) -> bool:
-	if not f.custom_attachments.is_empty() or f.interior_design!=preload("res://scripts/building/interior_routes.gd").DEFAULT:
+	if not f.mounts.is_empty() or not f.custom_attachments.is_empty() or f.interior_design!=preload("res://scripts/building/interior_routes.gd").DEFAULT:
 		return true
 	if not plan.connectors_for_building(f.id).is_empty():
 		return true

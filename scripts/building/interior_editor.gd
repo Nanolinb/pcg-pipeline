@@ -17,6 +17,7 @@ var wall_button: Button
 var template_mode := false
 var room_button: Button
 var erase_button: Button
+var rooms := preload("res://scripts/building/room_tool.gd").new()
 var wall_tools := WallTools.new()
 var program := OptionButton.new()
 var history := []
@@ -51,8 +52,8 @@ func _ready():
 	stairs_button = _button(row,"楼梯  ↗",_mode.bind("stairs"))
 	hall_button = _button(row,"通道  ＋",_mode.bind("halls"))
 	wall_button = _button(row,"隔墙",_mode.bind("walls"))
+	room_button = _button(row,"框选房间",_mode.bind("room"))
 	if template_mode:
-		room_button = _button(row,"框选房间",_mode.bind("room"))
 		erase_button = _button(row,"擦除",_mode.bind("erase"))
 	undo_button = _button(row,"撤销",_undo)
 	redo_button = _button(row,"重做",_redo)
@@ -62,7 +63,14 @@ func _ready():
 	_button(row,"清空通道",_clear)
 	_button(row,"清空隔墙",_clear_walls)
 	layout.add_child(wall_tools)
+	layout.add_child(rooms)
+	rooms.proposed.connect(_apply)
+	rooms.picked.connect(func(): _refresh(solution))
+	rooms.feedback.connect(func(msg):
+		status.text = msg
+		status.add_theme_color_override("font_color",Color("ffb27b")))
 	wall_tools.changed.connect(func():
+		rooms.cancel()
 		drawing = false
 		if section:
 			_refresh())
@@ -80,6 +88,8 @@ func _ready():
 
 func edit(footprint: PCGBuildingFootprint):
 	section = footprint.duplicate(true)
+	section.attic_ports = footprint.attic_ports
+	rooms.reset()
 	title = "室内布局   /   %s   ·   %d 层   ·   层高 %.2f m" % [section.id,section.floors,section.floor_height]
 	history.clear()
 	future.clear()
@@ -93,8 +103,10 @@ func _mode(value: String):
 	stairs_button.disabled = draw_mode=="stairs"
 	hall_button.disabled = draw_mode=="halls"
 	wall_button.disabled = draw_mode=="walls"
+	room_button.disabled = draw_mode=="room"
+	rooms.visible = room_button.disabled
+	rooms.cancel()
 	if template_mode:
-		room_button.disabled = draw_mode=="room"
 		erase_button.disabled = draw_mode=="erase"
 	wall_tools.visible = wall_button.disabled
 	drawing = false
@@ -104,6 +116,9 @@ func _mode(value: String):
 # This window edits a private copy. Applying the layout creates one
 # workbench command. No shortcut inside the dialog may undo the parent.
 func _input(event: InputEvent):
+	if visible and draw_mode=="room" and rooms.rotate_key(event):
+		set_input_as_handled()
+		return
 	if visible and event is InputEventKey and event.pressed and not event.echo \
 			and event.keycode==KEY_Z and (event.meta_pressed or event.ctrl_pressed):
 		history_shortcut(event.shift_pressed)
@@ -127,6 +142,9 @@ func _redo():
 	_restore(future,history)
 
 func _restore(source: Array,dest: Array):
+	if rooms.pressed:
+		rooms.cancel()
+		return
 	if drawing:
 		drawing = false
 		canvas.queue_redraw()
@@ -159,6 +177,8 @@ func _refresh(solved := {}):
 	var spec := section.interior_design
 	program.select(Routes.USES.keys().find(spec.use))
 	solution = Routes.solve(section) if solved.is_empty() else solved
+	if solution.error=="":
+		rooms.bind_target(section,solution,-1,canvas,project)
 	var auto := "自动" if spec.stairs.is_empty() else "手绘"
 	note.text = "⌘/Ctrl+Z 撤销 · 加 Shift 重做   /   %s梯宽 %.2f m   /   通道宽 %.2f m   /   标准层 · 保留单层覆盖" % [auto,Routes.STAIR[spec.use],Routes.AISLE[spec.use]]
 	status.text = "橙色为上行梯，青色为通道，浅色为隔墙。选隔墙可画墙和设置门洞。"
@@ -168,11 +188,11 @@ func _refresh(solved := {}):
 		note.text = "⌘/Ctrl+Z 撤销 · 加 Shift 重做   /   %s梯宽 %.2f m   /   通道宽 %.2f m   /   梯段应用时按目标层高复核" % [auto,Routes.STAIR[spec.use],Routes.AISLE[spec.use]]
 		status.text = "拖动楼梯中心线，箭头指向上层。"
 	if draw_mode=="room":
-		status.text = "拖出矩形房间，起点一侧自动留门洞。隔墙工具可补实墙、加门扇。"
+		status.text = "拖框新建 · 点房间选中 · 拖边移墙 · R 转向 · 拖圆点移门 · 自动优先朝向最近通道"
 	if draw_mode=="erase":
 		status.text = "点击隔墙、通道或楼梯的中心线，删除该段。"
 	if draw_mode=="halls":
-		status.text = "拖动中心线，青色显示完整净宽 · 靠墙自动对齐 · 红色表示越界或过短"
+		status.text = "蓝色仅标预留净宽，其他空地也可走 · 柱、墙和楼梯避让 · 靠墙自动对齐"
 	if draw_mode=="walls":
 		status.text = wall_tools.HINTS[wall_tools.action]
 	if solution.error!="" or solution.warning!="":
@@ -220,10 +240,10 @@ func _draw_map():
 	canvas.draw_polyline(pts,Color("aac1d2"),3,true)
 	canvas.draw_string(ThemeDB.fallback_font,Vector2(14,22),"%.0f m / 格" % pitch,HORIZONTAL_ALIGNMENT_LEFT,-1,14,Color("c4d3dd"))
 	paint_routes(canvas,solution,project,section.floor_height)
-	if drawing and draw_mode=="room":
-		var rect := _room_rect(end)
-		canvas.draw_rect(Rect2(project(rect.position),rect.size*zoom),Color("91c8ff"),false,2)
-		canvas.draw_string(ThemeDB.fallback_font,project(end)+Vector2(5,-6),"%.1f × %.1f m" % [rect.size.x,rect.size.y],HORIZONTAL_ALIGNMENT_LEFT,-1,15,Color.WHITE)
+	if draw_mode=="room":
+		rooms.paint()
+	elif draw_mode=="walls" and wall_tools.action=="slide":
+		rooms.paint_slide()
 	elif drawing and draw_mode=="walls":
 		paint_wall_preview(canvas,section,start,end,project)
 	elif drawing and draw_mode=="halls":
@@ -234,6 +254,11 @@ func _draw_map():
 		canvas.draw_string(ThemeDB.fallback_font,project(end)+Vector2(5,-6),"%.2f m" % start.distance_to(end),HORIZONTAL_ALIGNMENT_LEFT,-1,15,col)
 
 func _drag(event):
+	if draw_mode=="walls" and wall_tools.action=="slide" and event is InputEventMouse:
+		if rooms.drag_wall(event,(event.position-canvas.size*.5)/zoom+focus,zoom): return
+	if draw_mode=="room" and event is InputEventMouse:
+		if rooms.handle(event,(event.position-canvas.size*.5)/zoom+focus,zoom):
+			return
 	if event is InputEventMouseMotion and drawing:
 		end = (event.position-canvas.size*.5)/zoom+focus
 		canvas.queue_redraw()
@@ -265,9 +290,6 @@ func _drag(event):
 	elif drawing:
 		drawing = false
 		var spec := section.interior_design.duplicate(true)
-		if draw_mode=="room":
-			_add_room(p,spec)
-			return
 		var coords := Routes.encode(section,start,p)
 		if draw_mode=="halls":
 			var gesture := Routes.hall_gesture(section,start,p)
@@ -279,30 +301,6 @@ func _drag(event):
 			coords = gesture.coords
 		Routes.edit(spec,-1,draw_mode,coords)
 		_apply(spec)
-
-func _room_rect(p: Vector2) -> Rect2:
-	var a := start.snapped(Vector2.ONE*.1)
-	return Rect2(a,p.snapped(Vector2.ONE*.1)-a).abs()
-
-func _add_room(p: Vector2,spec: Dictionary):
-	var rect := _room_rect(p)
-	if rect.size.x<1.5 or rect.size.y<1.5:
-		status.text = "房间两边至少 1.5 m"
-		canvas.queue_redraw()
-		return
-	var a := rect.position
-	var b := rect.end
-	var corners := [a,Vector2(b.x,a.y),b,Vector2(a.x,b.y)]
-	var door_edge := 0 if start.y<p.y else 2
-	if not spec.has("walls"):
-		spec.walls = []
-	for i in 4:
-		var coords := Routes.encode(section,corners[i],corners[(i+1)%4])
-		if i==door_edge:
-			spec.walls.append({"line":coords,"doors":[{"at":roundi(rect.size.x*500),"kind":"open"}]})
-		else:
-			spec.walls.append(coords)
-	_apply(spec)
 
 func _erase_at(p: Vector2):
 	var nearest := clampf(10./zoom,.12,.5)
@@ -330,6 +328,8 @@ func _apply(spec: Dictionary):
 	var previous := section.interior_design
 	section.interior_design = spec
 	var solved := Routes.solve(section)
+	if solved.error=="" and solved.warning!="" and solution.error=="":
+		solved.error = Routes.lost_stair(solution,solved)
 	if solved.error!="":
 		section.interior_design = previous
 		_refresh()
@@ -345,8 +345,8 @@ class WallTools extends HBoxContainer:
 	signal changed
 	var action := "draw"
 	var buttons := {}
-	const LABELS = {"draw":"画墙","solid":"实墙","open":"空门洞","leaf":"带门扇"}
-	const HINTS = {"draw":"拖线画墙，端点距内壁 0.32 m 内吸附",
+	const LABELS = {"draw":"画墙","slide":"平移","solid":"实墙","open":"空门洞","leaf":"带门扇"}
+	const HINTS = {"slide":"拖墙平移，相连隔墙同步伸缩","draw":"拖线画墙，端点距内壁 0.32 m 内吸附",
 		"solid":"点击已有门洞，补回实墙",
 		"open":"点击墙面开 1 m 门洞，点门扇可拆除",
 		"leaf":"点击墙面或空门洞，放置关闭的门扇"}
@@ -437,6 +437,19 @@ static func _paint_wall(view: Control,wall: Dictionary,project_point: Callable):
 
 
 static func paint_routes(view: Control,plan: Dictionary,project_point: Callable,height: float):
+	var voids:Array = plan.get("voids",[])
+	if not voids.is_empty():
+		var outline:PackedVector2Array = voids[0]
+		for i in range(1,voids.size()):
+			var joined := Geometry2D.merge_polygons(outline,voids[i])
+			if joined.size()==1: outline = joined[0]
+		var pts := PackedVector2Array()
+		for corner in outline: pts.append(project_point.call(corner))
+		view.draw_colored_polygon(pts,Color("101c2afa"))
+		var at := FootprintGeometryOps.polygon_bounds(pts).get_center()
+		pts.append(pts[0])
+		view.draw_polyline(pts,Color("e7ae68"),1.5,true)
+		view.draw_string(view.get_theme_default_font(),at+Vector2(-26,5),"通高挑空",HORIZONTAL_ALIGNMENT_LEFT,-1,13,Color("ffd499"))
 	for field in ["halls","walls","stair","incoming"]:
 		var routes: Array = plan[field] if plan[field] is Array else [plan[field]]
 		for route in routes:

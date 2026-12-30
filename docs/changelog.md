@@ -1,5 +1,11 @@
 # 修改记录
 
+## 2026-12-30 · 合并菜单、街区与三维道路
+
+- 在 df63252 基础上集成 b4f0246 与 dd67346。保留两类门、墙面占位、跨层机库与道路保护，协调模板裁切、补门和入口复核，修复重新进入室内及窗口高度溢出。
+- 新增同楼混合门型与道路标高测试，检查占位冲突、保存重开、网格生成与独立需求尺寸。工业大门几何编号保持 12，可开合门使用 13。
+- Godot 4.6.2 架构检查及双工程无界面门禁 31 组通过，含 WALL_ATTACH 32 项。真实窗口通过菜单 77 项、手动门窗 718 项、房间 1081 项、模板 15526 项、v0.17 交互和主视道路。无界面退出仍有资源释放告警。
+
 ## 2026-12-30 · 建筑工作台八分类与属性联动（未发布）
 
 - 用固定两行菜单替换主窗三页签和七组折叠列表。按当前分类展示二级工具，区分室内当前层与标准层，内院归入建筑，地图与用地分开。顶栏撤销和重做直接执行。
@@ -31,6 +37,20 @@
 
 - 新增 `docs/releases/进展核对_2026-12-29.md`：核对 `main`（`8056c4a`）与分支 `codex/district-workbench`（`c222880`，领先 23 提交）的最新代码进度、已完成能力、对照 P0 顺序/关卡骨架定位/架构提案的目标距离与缺口。
 - 腾讯文档空间同步：上传该核对文档，并用分支最新 `docs/releases/版本汇总.md` 替换根目录旧版（保留分支验收文件夹结构不动）。
+
+## 2026-12-29 · 跨层机库门、沿墙回廊与多层窗户
+
+- 打开「街区工坊 → 实验 → 添加四层机库示例」，在现有方案旁追加一栋拱顶机库，自动选中已开启的大门。仓库跨层时跳过住宅式阳台、晾衣架和遮阳篷。点「室内」切换楼层看剖面。刚添加时按 ⌘/Ctrl+Z 可撤销整栋示例。
+- 「手动附着 · 门窗」的窗可放到任意楼层。拖动中心跨层移动，或输入楼层和相对本层的窗台高度。旧方案的窗默认在一层。[四层窗示例](https://github.com/Nanolinb/pcg-pipeline/blob/codex/district-workbench/docs/screenshots/upper-window.png)
+- 拉高机库门跨层，中央自动挑空到屋面，沿内墙保留回廊。默认回廊宽 2.4 m，示例为 2.8 m。楼板、碰撞、梯位和柱网同步调整。手绘墙或楼梯冲突时保留原方案。[机库操作说明](https://github.com/Nanolinb/pcg-pipeline/blob/codex/district-workbench/docs/component_docs/hangar_space.md)
+- 冷导入后通过 24 组无界面测试、11 组图形测试和街区 MCP。门窗专项通过 713 项无界面断言、718 项图形断言，含网格、射线和截图检查。 [实机验收](https://github.com/Nanolinb/pcg-pipeline/blob/codex/district-workbench/docs/interior_acceptance.md)
+
+## 2026-12-29 · 机库门、联动移墙与房间裁切检查
+
+- 在「主体平面」选中建筑，从右侧「手动附着 · 门窗」拖入机库门、入口门或窗。拖左右调整宽度，拖顶部调整高度，也可输入米数。机库门可开启和关闭，墙洞、碰撞、分片墙板和资产需求跟随更新。[机库门说明](https://github.com/Nanolinb/pcg-pipeline/blob/codex/district-workbench/docs/component_docs/hangar_door_basic.md)
+- 拖动外墙边线或「室内 → 隔墙 → 平移」可联动调整相接墙。点选框好的矩形房间再拖边改尺寸，按 R 换入口侧，拖圆点移门。默认只改当前层，点「当前房间应用到全楼」同步选中房间。[联动移墙](https://github.com/Nanolinb/pcg-pipeline/blob/codex/district-workbench/docs/component_docs/wall_slide.md)
+- 模板试铺优先保护各层梯段、梯洞和平台。按实际裁切结果检查每间房有无门、是否朝向通道和门前是否受阻。可切换「消除无门残间」对比。保留室内查看状态。有隔墙的楼层取消自动柱网。通道只表示要求预留的净宽。[入口检查](https://github.com/Nanolinb/pcg-pipeline/blob/codex/district-workbench/docs/component_docs/room_access.md)
+- 验证通过 24 组无界面、11 组图形和街区 MCP。图形专项包括房间 1081 项、模板 15526 项、门窗 588 项，含逐顶点和逐三角形检查。[实机验收](https://github.com/Nanolinb/pcg-pipeline/blob/codex/district-workbench/docs/interior_acceptance.md)
 
 ## 2026-12-29 · 不规则内墙、双院楼翼与无梯位小楼
 

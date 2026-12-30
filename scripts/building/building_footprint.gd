@@ -3,6 +3,7 @@ class_name PCGBuildingFootprint
 extends Resource
 
 const Contour = preload("res://scripts/building/footprint_curve.gd")
+@export var mounts:Array = []
 @export var roof: Dictionary = {}
 @export var handles := PackedVector2Array()
 @export var id: StringName = &""
@@ -111,6 +112,11 @@ func validation_errors() -> PackedStringArray:
 		return errors
 	if absf(signed_area(normalized)) < 0.05:
 		errors.append("平面轮廓面积必须大于 0.05 平方米。")
+	if not mounts.is_empty():
+		var issue := preload("res://scripts/building/facade_mount.gd").validate(self,normalized)
+		if issue!="":
+			errors.append(issue)
+			return errors
 	if wall_panel_width < 0.4 or wall_panel_width > 4.0:
 		errors.append("墙板宽度必须在 0.4 到 4.0 米之间。")
 	for index in normalized.size():
@@ -144,7 +150,7 @@ func validation_errors() -> PackedStringArray:
 					errors.append("分区 %s 未保持融合顶部差。" % section.id)
 	elif floors<1 or floors>64 or not is_finite(floor_height) or floor_height<2. or floor_height>24.:
 		errors.append("楼层须为 1–64 层，层高须为 2–24 m。")
-	elif errors.is_empty() and (interior_design != preload("res://scripts/building/interior_routes.gd").DEFAULT or preload("res://scripts/building/roof.gd").attic(self)):
+	elif errors.is_empty() and (not mounts.is_empty() or interior_design != preload("res://scripts/building/interior_routes.gd").DEFAULT or preload("res://scripts/building/roof.gd").attic(self)):
 		var routes := preload("res://scripts/building/interior_routes.gd").solve(self)
 		if routes.error!="":
 			errors.append(routes.error)
@@ -174,6 +180,7 @@ func semantic_data() -> Dictionary:
 			String(double_door_component_id),
 		],
 	}
+	if not mounts.is_empty(): data["mounts"] = mounts.duplicate(true)
 	if not roof.is_empty():
 		data["roof"] = roof.duplicate(true)
 	if is_fused():

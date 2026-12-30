@@ -75,6 +75,7 @@ func run():
 	var moved := Attach.wall_plane_drag(f,item,Vector3(7,3.5,-10),Vector3.BACK)
 	expect(is_equal_approx(moved.get("u",0.),7./16.) and is_equal_approx(moved.get("center_y",0.),3.5),"move handle preserves wall plane")
 	await ui(plan,catalog,path)
+	mixed_facade(catalog,path)
 	for file in DirAccess.get_files_at(folder):
 		DirAccess.remove_absolute(folder.path_join(file))
 	DirAccess.remove_absolute(folder)
@@ -98,3 +99,37 @@ func ui(plan: PCGBuildingPlan,catalog,path: String):
 	expect(is_equal_approx(workbench.plan.get_footprint(&"Hangar").custom_attachments[0].width,7.),"numeric edit redo")
 	workbench.queue_free()
 	await process_frame
+
+func mixed_facade(catalog: PCGBuildingComponentCatalog,path: String):
+	expect(catalog.get_definition(&"gate_industrial").geometry==12 and catalog.get_definition(&"hangar_door_basic").geometry==13,"distinct serialized door geometry IDs")
+	var plan := PCGBuildingPlan.new()
+	var f := building()
+	f.floors = 1
+	f.floor_height = 5.
+	plan.footprints.append(f)
+	f.mounts.append({"kind":"hangar_door_basic","edge":2,"at":8000,"width":6000,"height":3500,"sill":20,"opened":true})
+	expect(preload("res://scripts/building/road_controller.gd").protected_building(plan,f),"road replan preserves manual mounts alone")
+	var item := Attach.make("gate_industrial",2,.5,1.55,4.,3.,"gate_main")
+	f.custom_attachments.append(item)
+	expect("墙面附着" in str(f.validation_errors()),"wall attachment cannot cover a manual opening")
+	item.edge = 0
+	var road := PCGGroundRoad.new()
+	road.id = &"Service"
+	road.points = PackedVector2Array([Vector2(0,-10),Vector2(16,-10)])
+	road.heights = PackedFloat32Array([0.,1.])
+	plan.ground_roads.append(road)
+	var error := Doc.save(plan,catalog,path)
+	expect(error=="","save both doors and road "+error)
+	if error!="": return
+	var loaded := Doc.read(catalog,path)
+	expect(loaded.error=="","read mixed plan "+loaded.error)
+	if loaded.error!="": return
+	var copy: PCGBuildingFootprint = loaded.plan.get_footprint(f.id)
+	expect(copy.mounts.size()==1 and copy.mounts[0].opened and copy.custom_attachments.size()==1 and loaded.plan.ground_roads[0].heights==road.heights,"both door states and road elevations survive")
+	var built := PCGBuildingGenerator.new().build_plan(loaded.plan,catalog)
+	expect(built.errors.is_empty(),"build mixed facade")
+	if built.errors.is_empty():
+		var slots := preload("res://scripts/district/demand.gd").collect({"root":built.root.get_node("Building_Hangar")},catalog)
+		expect(slots.any(func(slot): return slot.family=="gate_industrial" and slot.id.ends_with("gate_main") and slot.mm==[4000,3000,240]),"custom slot retains anchor and size")
+		expect(slots.any(func(slot): return slot.family=="hangar_door_basic" and slot.mm==[6000,3500,220]),"openable slot retains dimensions")
+	if built.root: built.root.free()

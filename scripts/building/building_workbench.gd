@@ -140,6 +140,7 @@ var fusion_button: Button
 var separate_button: Button
 var detail_fusion_button: Button
 var detail_separate_button: Button
+var mount_editor := preload("res://scripts/building/facade_mount_editor.gd").new()
 var floor_tools := preload("res://scripts/building/interior_floor_tools.gd").new()
 var floor_tab: Button
 var plan_hint: Label
@@ -173,6 +174,7 @@ var _drag_before: Dictionary = {}
 var _vertex_edit_valid := true
 var _vertex_changed := false
 var _anchor_positions := {}
+var _original_mounts := {}
 var _original_routes := {}
 var _bridge_drag_before: Dictionary = {}
 var _last_param_snapshot: Dictionary = {}
@@ -317,7 +319,8 @@ func _build_ui() -> void:
 	toolbar.move_child(attachment_button,4)
 	var draft := MenuButton.new()
 	draft.text = "实验 ▾"
-	var actions := [["从黑白图提取建筑轮廓",_open_mask],["切换斜坡演示",_toggle_terrain],["样本沿路布置",_open_sample],["道路草案",_open_layout],["审阅布置提案",_review_layout]]
+	var actions := [["从黑白图提取建筑轮廓",_open_mask],["切换斜坡演示",_toggle_terrain],["样本沿路布置",_open_sample],["道路草案",_open_layout],["审阅布置提案",_review_layout],
+		["添加四层机库示例",mount_editor.add_example]]
 	for item in actions:
 		draft.get_popup().add_item(item[0])
 	draft.get_popup().id_pressed.connect(func(i): actions[i][1].call())
@@ -347,7 +350,7 @@ func _build_ui() -> void:
 	plan_editor = _make_plan_editor()
 	left_layout.add_child(plan_editor)
 	_install_view_controls(plan_editor)
-	_add_hint(left_layout, "双击边线加点 · 选点可开手柄 · 滚轮缩放")
+	_add_hint(left_layout, "拖边移墙 · 双击加点 · 选点开手柄 · 滚轮缩放")
 	plan_hint = left_layout.get_child(-1)
 	tool_scroll = ScrollContainer.new()
 	tool_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
@@ -394,7 +397,7 @@ func _build_tools() -> void:
 	add_child(route_dialog)
 	route_dialog.submitted.connect(_submit_routes)
 	add_child(template_dialog)
-	template_dialog.submitted.connect(_submit_routes)
+	template_dialog.submitted.connect(_submit_template)
 	_button(interior,"布局模板与门洞检查",_templates)
 	_button(interior,"导入室内平面图 / JSON",func():
 		_templates()
@@ -403,9 +406,10 @@ func _build_tools() -> void:
 	interior_button.disabled = true
 	_button(interior,"＋ 添加三层办公楼示例",floor_tools.example)
 	var facade: VBoxContainer = menu.pages.facade
-	_add_hint(facade,"选门后点击三维墙面。自动门窗会避让，墙体不开洞。")
+	_add_hint(facade,"右栏手动门窗可开洞。下方仅贴墙展示，自动门窗会避让。")
 	var names := PackedStringArray()
 	for definition in catalog.definitions:
+		if definition.id == &"hangar_door_basic": continue
 		if definition.role in [PCGBuildingComponentDefinition.Role.GATE,PCGBuildingComponentDefinition.Role.DOOR,PCGBuildingComponentDefinition.Role.DOUBLE_DOOR]:
 			_button(facade,"放置 · "+definition.display_name.replace(" · 自定义附着",""),_begin_attachment_placement.bind(String(definition.id)))
 		else:
@@ -508,6 +512,7 @@ func _build_inspector(canvas: CanvasLayer, right_scroll: ScrollContainer) -> voi
 	seed_spin.value_changed.connect(_on_seed_changed)
 	_add_hint(right, "种子修改后立即自动重建，无需应用按钮。\n每栋建筑使用独立随机流，不影响其他建筑。")
 	right = menu.section(root,["facade"])
+	mount_editor.setup(self,canvas,right)
 	attachment_panel = VBoxContainer.new()
 	attachment_panel.add_theme_constant_override("separation",8)
 	right.add_child(attachment_panel)
@@ -621,8 +626,9 @@ func _cancel_road() -> void:
 	status_label.text = road_status.text
 
 func _cancel_placement() -> void:
+	mount_editor.clear()
 	attachment_place_component = ""
-	status_label.text = "已退出墙面附着放置。"
+	status_label.text = "已退出立面放置。"
 
 func _open_roof(field: String) -> void:
 	var dialog := preload("res://scripts/building/roof_editor.gd").new()
@@ -640,6 +646,7 @@ func _make_plan_editor() -> PCGBuildingPlanEditor:
 	editor.section_selected.connect(_on_section_selected)
 	editor.outline_selected.connect(_focus_knot)
 	editor.vertex_drag_started.connect(_on_vertex_drag_started)
+	editor.slide_error.connect(func(message): status_label.text = message)
 	editor.footprint_edited.connect(_on_plan_edited)
 	editor.footprint_move_started.connect(_on_building_move_started)
 	editor.footprint_moved.connect(_on_building_moved)
@@ -864,6 +871,8 @@ func _button(parent: Container, text: String, callback: Callable) -> Button:
 func _choose_tool(key: String) -> void:
 	if key == menu.current:
 		menu.select(key)
+		if key == "interior" and not floor_tools.visible:
+			floor_tools.enter()
 		return
 	if key == "bridge":
 		_set_editor_mode(PlanEditor.InteractionMode.BRIDGE_NODE,"标注两个结合点生成廊桥，或选中已有桥节点调整桥形。")
@@ -951,6 +960,7 @@ func _sync_plan() -> bool:
 	for id in building_nodes.keys():
 		_overview_detail(building_nodes[id])
 		if not valid.has(id):
+			if id==_interior_preview_id: _exit_interior_preview()
 			var node: Node3D = building_nodes[id]
 			building_root.remove_child(node)
 			node.queue_free()
@@ -968,8 +978,7 @@ func _sync_plan() -> bool:
 	return true
 
 func _rebuild_building(id: StringName, nearby := {},refresh_stats := true) -> bool:
-	if id == _interior_preview_id:
-		_exit_interior_preview()
+	var reviewing := id == _interior_preview_id
 	var footprint := plan.get_footprint(id)
 	if footprint == null:
 		return false
@@ -987,6 +996,7 @@ func _rebuild_building(id: StringName, nearby := {},refresh_stats := true) -> bo
 		building = result.root
 	if building_nodes.has(id):
 		var old: Node3D = building_nodes[id]
+		if reviewing: _set_exterior_transparency(old,0.)
 		building_root.remove_child(old)
 		old.queue_free()
 	building_root.add_child(building)
@@ -999,6 +1009,9 @@ func _rebuild_building(id: StringName, nearby := {},refresh_stats := true) -> bo
 	building.set_meta("wall_color",footprint.wall_color)
 	if not plan.bindings.is_empty():
 		assets.display(plan,building,catalog)
+	if not _interior_preview_id.is_empty():
+		building.visible = reviewing
+		if reviewing: _set_exterior_transparency(building,.84)
 	if refresh_stats: _update_stats()
 	return true
 
@@ -1019,6 +1032,7 @@ func _sync_skybridges(force: bool = false) -> bool:
 		skybridge_root.queue_free()
 	skybridge_root = result["root"]
 	add_child(skybridge_root)
+	if not _interior_preview_id.is_empty(): skybridge_root.hide()
 	if gizmos != null:
 		gizmos.rebuild(plan)
 	_update_bridge_info(result)
@@ -1057,6 +1071,7 @@ func _set_editor_mode(mode: int, hint: String, page := "building") -> void:
 		menu.select("road")
 		return
 	if page != "facade":
+		mount_editor.clear()
 		attachment_place_component = ""
 		if not selected_attachment_id.is_empty():
 			selected_attachment_id = ""
@@ -1067,7 +1082,7 @@ func _set_editor_mode(mode: int, hint: String, page := "building") -> void:
 	floor_tools.leave()
 	menu.select(page)
 	plan_hint.text = {
-		"building":"双击边线加点 · 选点可开手柄 · 滚轮缩放",
+		"building":"拖边移墙 · 双击加点 · 选点开手柄 · 滚轮缩放",
 		"interior":"单选建筑或楼翼 · 当前层修改仅影响该层",
 		"facade":"三维视图点墙放置 · Esc 取消",
 		"roof":"选择建筑或楼翼后编辑屋顶",
@@ -1682,6 +1697,7 @@ func _on_section_selected(id: StringName) -> void:
 		detail_plan_editor.queue_redraw()
 
 func _update_inspector() -> void:
+	mount_editor.refresh()
 	floor_tools.refresh()
 	var footprint := plan.get_footprint(selected_id)
 	var enabled := footprint != null
@@ -1810,8 +1826,11 @@ func _on_vertex_drag_started(id: StringName) -> void:
 	_vertex_changed = false
 	var f := plan.get_footprint(id)
 	_anchor_positions.clear()
+	_original_mounts.clear()
 	_original_routes.clear()
 	for section in f.fused_sections if f.is_fused() else [f]:
+		if not section.mounts.is_empty():
+			_original_mounts[section.id] = [section.normalized_polygon(),section.mounts.duplicate(true)]
 		if section.interior_design!=InteriorGen.Routes.DEFAULT:
 			_original_routes[section.id] = [InteriorGen.Routes.frame(section),section.interior_design.duplicate(true)]
 	for connector in plan.connectors_for_building(id):
@@ -1823,11 +1842,18 @@ func _on_plan_edited(id: StringName) -> void:
 	if not f or not _vertex_edit_valid:
 		return
 	_vertex_changed = true
+	# A wall slide already remapped attached partitions in the new frame.
+	var anchored := true
+	var sliding:bool = plan_editor.edge_drag or (detail_plan_editor!=null and detail_plan_editor.edge_drag)
 	for section in f.fused_sections if f.is_fused() else [f]:
-		if _original_routes.has(section.id):
+		if _original_mounts.has(section.id):
+			var anchors:Array = _original_mounts[section.id]
+			if section.normalized_polygon().size()!=anchors[0].size():
+				anchored = anchored and preload("res://scripts/building/facade_mount.gd").reanchor(section,anchors[0],anchors[1])
+		if not sliding and _original_routes.has(section.id):
 			var original: Array = _original_routes[section.id]
 			InteriorGen.Routes.reframe(section,original[0],original[1])
-	var valid := (not f.is_fused() or _refresh_fused_outline(f)) and f.validation_errors().is_empty()
+	var valid := anchored and (not f.is_fused() or _refresh_fused_outline(f)) and f.validation_errors().is_empty()
 	if valid and not plan.map_data.is_empty():
 		valid = preload("res://scripts/map_import/map_source.gd").new().placement_error(plan,f,f.normalized_polygon())==""
 	if valid:
@@ -2029,6 +2055,7 @@ func _fuse_selected() -> void:
 	for section in sections:
 		offsets.append(0 if footprint.fused_uniform_floors else top_floors - section.floors)
 	footprint.polygon = FootprintGeometryOps.fuse(footprint.normalized_polygon(), others)
+	footprint.mounts = []
 	footprint.handles = PackedVector2Array()
 	footprint.fused_sections = sections
 	footprint.fused_floor_offsets = offsets
@@ -2037,8 +2064,13 @@ func _fuse_selected() -> void:
 	for other in targets:
 		if other.id != footprint.id:
 			plan.footprints.erase(other)
+	if not _sync_plan():
+		var reason := status_label.text
+		session.restore(before)
+		_sync_plan()
+		status_label.text = reason
+		return
 	selected_ids.assign([footprint.id])
-	_sync_plan()
 	_select_footprint(footprint.id)
 	_register_plan_action("融合选中建筑", before, _plan_snapshot())
 	status_label.text = "已按统一楼层融合 %d 个分区到 %s；所有分区均为 %d 层，可整体调整或撤销。" % [sections.size(), footprint.id, footprint.floors] if footprint.fused_uniform_floors else "已融合 %d 个分区到 %s；保留原顶部差、层高、门窗布局与内部标高，可整体调整楼层或撤销。" % [sections.size(), footprint.id]
@@ -2109,6 +2141,10 @@ func _split_selected() -> void:
 	if first.is_empty() or second.is_empty():
 		status_label.text = "当前轮廓无法沿中心轴切分，请先调整平面。"
 		return
+	var mounts := preload("res://scripts/building/facade_mount.gd").split(footprint,first,second)
+	if mounts.error!="":
+		status_label.text = mounts.error
+		return
 	var divided := InteriorGen.Routes.split(footprint,first,second)
 	if divided.error!="":
 		status_label.text = divided.error
@@ -2123,6 +2159,8 @@ func _split_selected() -> void:
 		addition.id = &"%s_b%d" % [footprint.id, suffix]
 		suffix += 1
 	addition.polygon = second
+	footprint.mounts = mounts.first
+	addition.mounts = mounts.second
 	footprint.interior_design = divided.first
 	addition.interior_design = divided.second
 	plan.footprints.append(addition)
@@ -2152,6 +2190,10 @@ func _split_fused_section(footprint: PCGBuildingFootprint) -> void:
 	if first.is_empty() or second.is_empty():
 		status_label.text = "当前来源分区无法沿中心轴切分，请先调整轮廓。"
 		return
+	var mounts := preload("res://scripts/building/facade_mount.gd").split(section,first,second)
+	if mounts.error!="":
+		status_label.text = mounts.error
+		return
 	var divided := InteriorGen.Routes.split(section,first,second)
 	if divided.error!="":
 		status_label.text = divided.error
@@ -2168,6 +2210,8 @@ func _split_fused_section(footprint: PCGBuildingFootprint) -> void:
 	addition.handles = PackedVector2Array()
 	section.polygon = first
 	addition.polygon = second
+	section.mounts = mounts.first
+	addition.mounts = mounts.second
 	section.interior_design = divided.first
 	addition.interior_design = divided.second
 	footprint.fused_sections.insert(index + 1, addition)
@@ -2217,7 +2261,7 @@ func _footprint_snapshot(footprint: PCGBuildingFootprint) -> Dictionary:
 		sections.append(section.duplicate(true))
 	return {
 		"polygon": footprint.polygon.duplicate(), "handles": footprint.handles.duplicate(),
-		"interior_design": footprint.interior_design.duplicate(true), "floors": footprint.floors,
+		"mounts":footprint.mounts.duplicate(true), "interior_design": footprint.interior_design.duplicate(true), "floors": footprint.floors,
 		"floor_height": footprint.floor_height, "seed": footprint.seed,
 		"wall_color": footprint.wall_color, "wall_material_id": footprint.wall_material_id,
 		"wall_panel_width": footprint.wall_panel_width,
@@ -2556,6 +2600,7 @@ func _attachment_footprint():
 func _begin_attachment_placement(component_id: String) -> void:
 	_choose_tool("facade")
 	if menu.current != "facade": return
+	mount_editor.clear()
 	attachment_place_component = component_id
 	status_label.text = "点击主视图中的一段墙面放置 %s；右侧可改宽高，Esc 可退出放置。" % component_id
 
@@ -2605,9 +2650,17 @@ func _place_attachment(screen_position: Vector2) -> bool:
 	status_label.text = "已放置 %s；拖动黄色手柄调宽高，青色手柄移动，右侧可输入精确数值。" % item.id
 	return true
 
+func _start_mount_edit() -> void:
+	_choose_tool("facade")
+	attachment_place_component = ""
+	selected_attachment_id = ""
+	selected_attachment_building_id = &""
+	_sync_attachment_views()
+
 func _select_attachment(f,id: String) -> void:
 	_choose_tool("facade")
 	if menu.current != "facade": return
+	mount_editor.clear()
 	selected_attachment_building_id = f.id
 	selected_attachment_id = id
 	attachment_place_component = ""
@@ -2677,6 +2730,13 @@ func _input(event: InputEvent) -> void:
 		_cancel_placement()
 		get_viewport().set_input_as_handled()
 		return
+	if menu.current in ["building","facade"] and attachment_place_component.is_empty() and mount_editor.is_inside_tree() and not template_dialog.visible and not route_dialog.visible and mount_editor.handle(event):
+		get_viewport().set_input_as_handled()
+		return
+	if floor_tools.visible and floor_tools.mode=="room" and not template_dialog.visible and not route_dialog.visible \
+			and floor_tools.rooms.rotate_key(event):
+		get_viewport().set_input_as_handled()
+		return
 	if event is InputEventKey and event.pressed and not event.echo and event.is_command_or_control_pressed() and event.keycode==KEY_S:
 		_save_plan()
 		get_viewport().set_input_as_handled()
@@ -2712,7 +2772,8 @@ func _input(event: InputEvent) -> void:
 				_vertex_changed = false
 				get_viewport().set_input_as_handled()
 				return
-		if floor_tools.visible and floor_tools.dragging:
+		if floor_tools.visible and (floor_tools.dragging or floor_tools.rooms.pressed):
+			floor_tools.rooms.cancel()
 			floor_tools.dragging = false
 			plan_editor.queue_redraw()
 			get_viewport().set_input_as_handled()
@@ -2915,6 +2976,7 @@ func _finish_main_drag() -> void:
 	_main_drag_before = {}
 
 func _update_camera() -> void:
+	mount_editor.queue_redraw()
 	if camera == null:
 		return
 	var offset := Vector3(
@@ -2978,17 +3040,21 @@ func _edit_routes():
 		return
 	route_dialog.edit(target)
 
-func _submit_routes(id: StringName,spec: Dictionary):
+func _submit_template(id: StringName,spec: Dictionary):
+	if _submit_routes(id,spec) and not floor_tools.visible and _interior_preview_id.is_empty():
+		_toggle_interior_preview()
+
+func _submit_routes(id: StringName,spec: Dictionary) -> bool:
 	var target := plan.get_footprint(selected_id)
 	if not target:
-		return
+		return false
 	if target.is_fused():
 		for section in target.fused_sections:
 			if section.id==id:
 				target = section
 				break
 	if target.id!=id or target.is_fused():
-		return
+		return false
 	var before := _plan_snapshot()
 	target.interior_design = spec.duplicate(true)
 	if not _sync_plan():
@@ -2996,10 +3062,11 @@ func _submit_routes(id: StringName,spec: Dictionary):
 		session.restore(before)
 		_sync_plan()
 		status_label.text = problem
-		return
+		return false
 	_register_plan_action("编辑建筑用途与室内路线",before,_plan_snapshot())
-	if not floor_tools.visible:
+	if not floor_tools.visible and _interior_preview_id.is_empty():
 		status_label.text = "%s 室内布局已应用，可在内部结构侧视中查看。" % id
+	return true
 
 func _review_assets():
 	_exit_interior_preview()
@@ -3222,7 +3289,12 @@ func _review_layout():
 
 func _set_attachment_visibility(building: Node3D, enabled: bool) -> void:
 	for group in building.find_children("StandardComponents","Node3D",true,false):
-		group.visible = enabled
+		var manual := group.get_children().any(func(c): return c.has_meta("mount_index"))
+		group.visible = enabled or manual
+		if manual:
+			for child in group.get_children():
+				if not child.has_meta("mount_index") and not child.get_meta("occluded_by_passage",false):
+					child.visible = enabled
 
 func _show_attachments(enabled: bool) -> void:
 	var total := 0

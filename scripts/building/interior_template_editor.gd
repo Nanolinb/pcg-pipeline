@@ -17,6 +17,9 @@ var status := Label.new()
 var count := Label.new()
 var room_status := Label.new()
 var repair_button := Button.new()
+var audit_label := Label.new()
+var omit_blind := CheckBox.new()
+var keep_issues := CheckBox.new()
 var dimensions := Label.new()
 var picker := FileDialog.new()
 var editor := Editor.new()
@@ -99,7 +102,7 @@ func _ready():
 	_button(row,"自动定位",_reset)
 	row.add_child(dimensions)
 	dimensions.modulate = Color("92c8ff")
-	canvas.custom_minimum_size = Vector2(790,295)
+	canvas.custom_minimum_size = Vector2(790,255)
 	canvas.clip_contents = true
 	canvas.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	canvas.mouse_default_cursor_shape = Control.CURSOR_CROSS
@@ -110,12 +113,25 @@ func _ready():
 	layout.add_child(count)
 	var room_row := _row(layout)
 	room_status.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	room_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	room_status.clip_text = true
 	room_row.add_child(room_status)
 	repair_button.text = "自动补齐朝向通道的门洞"
 	repair_button.tooltip_text = "只修改现有隔墙；每次补门后重新求解，失败自动回滚。"
 	repair_button.pressed.connect(_repair_rooms)
 	room_row.add_child(repair_button)
+	row = _row(layout)
+	omit_blind.text = "消除无门残间"
+	omit_blind.tooltip_text = "只尝试省去外围副本中的实墙。保留完整核心、已有门洞和梯位。关闭可对比原始裁切。"
+	omit_blind.button_pressed = true
+	row.add_child(omit_blind)
+	omit_blind.toggled.connect(_refresh)
+	audit_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	audit_label.clip_text = true
+	row.add_child(audit_label)
+	keep_issues.text = "保留问题房间"
+	row.add_child(keep_issues)
+	keep_issues.toggled.connect(func(allow):
+		get_ok_button().disabled = not allow or not source)
 	status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	status.custom_minimum_size = Vector2(775,44)
 	layout.add_child(status)
@@ -129,6 +145,7 @@ func _ready():
 
 func open(f: PCGBuildingFootprint,level: int):
 	source = f.duplicate(true) if f else null
+	if source: source.attic_ports = f.attic_ports
 	current = level
 	title = "室内布局模板    /    "+(str(f.id) if f else "独立编辑")
 	scope.clear()
@@ -261,12 +278,19 @@ func _refresh(_value: Variant = null):
 		target = Templates.module(data)
 	elif scope.selected==1:
 		target = source.duplicate(true)
+		target.attic_ports = source.attic_ports
 		target.interior_design.erase("levels")
-	result = Templates.fit(data,target,level,tiling.button_pressed,rotation.selected-1,pin)
+	omit_blind.disabled = not tiling.button_pressed
+	keep_issues.set_pressed_no_signal(false)
+	keep_issues.hide()
+	audit_label.text = ""
+	audit_label.tooltip_text = ""
+	result = Templates.fit(data,target,level,tiling.button_pressed,rotation.selected-1,pin,omit_blind.button_pressed)
 	var empty: bool = data.layout.get("walls",[]).is_empty() and data.layout.halls.is_empty() and data.layout.stairs.is_empty()
 	get_ok_button().disabled = result.error!="" or not source or empty
 	repair_button.disabled = true
 	room_status.text = "完成有效布局后检查房间门洞"
+	room_status.tooltip_text = ""
 	canvas.queue_redraw()
 	var use: String = target.interior_design.use if level>=0 else data.layout.use
 	dimensions.text = "%s · %.2f × %.2f m" % [Routes.USES[use],data.width_mm*.001,data.depth_mm*.001]
@@ -277,12 +301,9 @@ func _refresh(_value: Variant = null):
 	if result.error!="":
 		_message(result.error,true)
 		return
-	var doors := 0
-	for wall in result.plan.walls:
-		doors += wall.doors.size()
-	var stats: Dictionary = result.stats
-	count.text = "隔墙 %d 段   /   门洞 %d 处   /   通道 %d 段   ·   外围 %d 份   ·   裁切 %d 段   ·   舍弃门洞 %d 处" % [
-		result.plan.walls.size(),doors,result.plan.halls.size(),stats.copies,stats.cut,stats.omitted]
+	_show_audit()
+	var audit:Dictionary = result.access
+	var stats:Dictionary = result.stats
 	var note := "点击放置蓝框核心，右键复位。"
 	if not source:
 		note = "独立编辑模式，可存入模板库或导出分享。"
@@ -292,10 +313,41 @@ func _refresh(_value: Variant = null):
 		note += "将替换用途和全部楼层，清除逐层修改。"
 	else:
 		note += "将替换用途和标准层，保留逐层修改。"
+	if audit.issues:
+		note = "检查红色房间，修改门位或通道后再应用。" + note
+	elif audit.unmarked:
+		note = "未标通道，无法判断朝向。" + note
+	if stats.removed:
+		note += "已省去 %d 段外围实墙。" % stats.removed
+	if stats.kept:
+		note += "已保留原梯线。"
+	if stats.skipped:
+		note += "为避让梯位或其他布局，跳过 %d 份外围。" % stats.skipped
 	if stats.limit:
 		note += "已达每层上限，外围未铺满。"
-	_message(note+result.warning,stats.limit or result.warning!="" or scope.selected==1)
+	_message(note+result.warning,audit.issues>0 or stats.limit or result.warning!="" or scope.selected==1)
 	_refresh_rooms()
+
+func _show_audit():
+	keep_issues.set_pressed_no_signal(false)
+	get_ok_button().disabled = not source
+	var doors := 0
+	for wall in result.plan.walls:
+		doors += wall.doors.size()
+	var stats: Dictionary = result.stats
+	count.text = "隔墙 %d 段   /   门洞 %d 处   /   通道 %d 段   ·   外围 %d 份   ·   裁切 %d 段   ·   舍弃门洞 %d 处" % [
+		result.plan.walls.size(),doors,result.plan.halls.size(),stats.copies,stats.cut,stats.omitted]
+	var audit:Dictionary = result.access
+	var floor_name := "%dF" % (audit.level+1) if audit.level>=0 else "标准层"
+	audit_label.text = "%s  ·  正对通道 %d/%d   无门 %d   未朝通道 %d   受阻 %d" % [floor_name,audit.ok,audit.rooms.size(),audit.missing,audit.away,audit.blocked]
+	if audit.unmarked:
+		audit_label.text += "   无通道标注 %d" % audit.unmarked
+	audit_label.tooltip_text = "封闭空间至少一处门洞正对通道且门前无遮挡。多层显示问题最多的一层。"
+	if audit.affected.size():
+		audit_label.tooltip_text += "\n需检查楼层  " + "、".join(audit.affected)
+	audit_label.modulate = Color("ffb18f" if audit.issues or audit.unmarked else "84ecd0")
+	keep_issues.visible = audit.issues>0 and source!=null
+	if audit.issues: get_ok_button().disabled = true
 
 func _refresh_rooms():
 	if result.is_empty() or result.get("error","")!="" or not result.has("room_check"):
@@ -304,6 +356,7 @@ func _refresh_rooms():
 	room_status.text = "房间 %d · 无门洞 %d · 门不朝通道 %d" % [check.rooms_total,check.missing_doors.size(),check.off_hall_doors.size()]
 	if not check.messages.is_empty():
 		room_status.text += " · "+check.messages[0]
+	room_status.tooltip_text = room_status.text
 	room_status.add_theme_color_override("font_color",Color("85e2d2") if check.ok else Color("ffbd8f"))
 	repair_button.disabled = not source or check.repair_points.is_empty()
 	repair_button.tooltip_text = "没有可安全补门的墙面，请手动调整布局。" if check.repair_points.is_empty() and not check.ok else "只修改现有隔墙；每次补门后重新求解，失败自动回滚。"
@@ -316,16 +369,24 @@ func _repair_rooms():
 	if scope.selected==1:
 		preview.interior_design.erase("levels")
 	preview.interior_design = result.spec.duplicate(true)
+	preview.attic_ports = source.attic_ports
 	var repaired := RoomCheck.repair(preview,level)
 	if repaired.get("repaired",0)<=0:
 		_message("未找到可合法补门的位置，已保留当前预览；请手动调整墙线或通道。",true)
 		return
-	result.spec = repaired.spec
-	preview.interior_design = result.spec.duplicate(true)
+	preview.interior_design = repaired.spec.duplicate(true)
+	preview.attic_ports = source.attic_ports
 	var solved := Routes.solve(preview)
+	if solved.error!="" or solved.warning!="":
+		_message("补门影响楼梯或布局，保留原预览。",true)
+		return
+	result.spec = repaired.spec
+	result.access = Templates.Access.report(preview,solved,level)
+	result.display = solved if result.access.level<0 else solved.levels[result.access.level]
 	result.plan = solved if level<0 else solved.levels[level]
 	result.room_check = repaired.room_check if level<0 else RoomCheck.inspect_plan(preview,solved.levels[level])
 	result.warning = solved.warning
+	_show_audit()
 	canvas.queue_redraw()
 	_refresh_rooms()
 	_message("已补 %d 处门洞；仍需人工复核 %d 处无门、%d 处朝向问题。" % [repaired.repaired,result.room_check.missing_doors.size(),result.room_check.off_hall_doors.size()],not result.room_check.ok)
@@ -363,7 +424,24 @@ func _draw():
 		canvas.draw_colored_polygon(box,Color("529bff20"))
 		box.append(box[0])
 		canvas.draw_polyline(box,Color("76b4ff"),2,true)
-		Editor.paint_routes(canvas,result.plan,_project,f.floor_height)
+		var audit:Dictionary = result.access
+		for room in audit.rooms:
+			if room.state=="ok": continue
+			for cell in room.cells:
+				canvas.draw_colored_polygon(screen*cell,Color("f8ad5530" if room.state=="unmarked" else "ff535960"))
+		Editor.paint_routes(canvas,result.display,_project,f.floor_height)
+		for room in audit.rooms:
+			for door in room.doors:
+				var center:Vector2 = screen*door.center
+				var tint := Color("89f4bc" if door.state=="ok" else "ffbb72")
+				if door.state=="ok":
+					canvas.draw_line(center,screen*door.end,tint,1.6,true)
+				canvas.draw_circle(center,3,tint)
+			if room.state!="ok":
+				var at:Vector2 = screen*room.point
+				var text:String = {"missing":"无门","away":"偏离","blocked":"受阻","unmarked":"待定"}[room.state]
+				canvas.draw_rect(Rect2(at-Vector2(16,10),Vector2(32,20)),Color("532635"))
+				canvas.draw_string(ThemeDB.fallback_font,at+Vector2(-13,5),text,HORIZONTAL_ALIGNMENT_LEFT,-1,13,Color("ffe1c4"))
 	elif pin!=null:
 		canvas.draw_circle(screen*(Routes.frame(f)*pin),5,Color("ff996b"))
 	canvas.draw_string(ThemeDB.fallback_font,Vector2(14,21),"蓝框  完整核心    /    橙色  上行梯、门扇    /    青色  通道、门洞",HORIZONTAL_ALIGNMENT_LEFT,-1,13,Color("bdd6e5"))

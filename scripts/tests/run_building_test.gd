@@ -9,8 +9,8 @@ func _initialize() -> void:
 func _run() -> void:
 	var catalog := PCGBuildingComponentCatalog.new()
 	catalog.load_from("res://assets/building_components")
-	_check(catalog.errors.is_empty(), "六份标准组件应无加载错误")
-	_check(catalog.definitions.size() == 13, "应加载十三份标准组件（含自定义工业大门）")
+	_check(catalog.errors.is_empty(), "标准组件应无加载错误")
+	_check(catalog.definitions.size() == 14, "应加载十四份标准组件（含工业附着和开合机库门）")
 	var inspector := PCGAssetMeshInspector.new()
 	var debug_shell: Dictionary = PCGBuildingMeshFactory.thick_shell(PackedVector2Array([
 		Vector2(-2, -2), Vector2(2, -2), Vector2(2, 2), Vector2(-2, 2),
@@ -192,7 +192,7 @@ func _run() -> void:
 	await process_frame
 	await physics_frame
 	_check(workbench.building_nodes.size() == 3, "工作台应显示三栋可编辑建筑")
-	_check(workbench.catalog.definitions.size() == 13, "工作台应显示完整标准组件库")
+	_check(workbench.catalog.definitions.size() == 14, "工作台应显示完整标准组件库")
 	_check(not workbench._mode_buttons.has(PCGBuildingPlanEditor.InteractionMode.FOOTPRINT),
 		"旧建筑主体平面模式按钮应被页签替代")
 	_check(workbench.footprint_tab_button.button_pressed and not workbench.skybridge_tab_button.button_pressed,

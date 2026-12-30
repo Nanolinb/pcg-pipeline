@@ -4,6 +4,41 @@
 
 [源代码](https://github.com/Nanolinb/pcg-pipeline/tree/codex/district-workbench) · [逐层剖切截图](https://github.com/Nanolinb/pcg-pipeline/blob/codex/district-workbench/reports/plan-workbench/pcg-floor.jpg) · [室内实拍](https://github.com/Nanolinb/pcg-pipeline/blob/codex/district-workbench/reports/plan-workbench/pcg-inside.jpg) · [侧视截图](https://github.com/Nanolinb/pcg-pipeline/blob/codex/district-workbench/reports/plan-workbench/pcg-section.jpg)
 
+## 2026-12-29 · 跨层机库门、沿墙回廊与多层窗户
+
+打开「街区工坊 → 实验 → 添加四层机库示例」，在现有方案旁追加一栋拱顶机库，自动选中已开启的大门。仓库跨层时跳过住宅式阳台、晾衣架和遮阳篷。点「室内」切换楼层看剖面。刚添加时按 ⌘/Ctrl+Z 可撤销整栋示例。
+
+Godot 4.6.2，Apple M3 Pro，macOS。冷导入后通过 24 组无界面测试、11 组图形测试和街区 MCP。门窗专项通过 713 项无界面断言、718 项图形断言，含网格、射线和截图检查。 无界面退出时的资源释放提示与上一版基线一致。
+
+| 场景 | 检查结果 |
+| --- | --- |
+| 窗户 | 主视图按钮拖到三层，拖中心升至四层，输入二层、窗台 0.85 m 再切回四层。改变层高后锚点跟随，删除占用层被拦截。旧挂点缺少楼层字段时落在一层。 |
+| 18 × 12 m 四层机库 | 层高 3.2 m，拱顶高 3 m，大门 10 × 8.6 m。三段楼梯、三层回廊、无自动柱。中心向上射线穿过檐口标高后碰到拱顶。二、三层门前无楼板，四层及两侧回廊有碰撞。 |
+| 开口和恢复 | 开门后在 1、3.15、4.8、6.35、8.25 m 五个高度检查通行，整体墙和分片墙均通过。门降至 3 m 和删除后楼板恢复，重新拉高恢复 2.8 m 宽回廊。撤销、保存重开一致。 |
+| 双门和异形轮廓 | 增加对面 8 × 5 m 门。旋转 0、0.38、π/2、2.2 弧度并平移。对 12 层楼板逐三角形累加顶面面积，与扣除中央、各入口和梯洞后的理论面积相差小于 0.04 m²。另测 L 形轮廓可生成三层回廊。 |
+| 保护编辑 | 梯段和平台避开净空，手绘楼梯或墙冲突时拒绝。过宽回廊、非整数楼层、非法宽度字段被拦截。菜单追加示例后可选门、切二层、一次撤销并恢复旧方案。 |
+
+[四层窗](https://github.com/Nanolinb/pcg-pipeline/blob/main/docs/screenshots/upper-window.png) · [跨层机库门](https://github.com/Nanolinb/pcg-pipeline/blob/main/docs/screenshots/hangar-gallery.png) · [二层回廊剖面](https://github.com/Nanolinb/pcg-pipeline/blob/main/docs/screenshots/hangar-section.png)
+
+覆盖建筑几何和碰撞。没有模拟具体机型的转弯、翼展和动态通行。门窗仍需落在单段墙上。
+
+## 2026-12-29 · 房间、移墙及门窗附着复验
+
+[机库门手柄](screenshots/hangar-door.png) · [打开机库门](screenshots/hangar-open.png) · [外墙选中](screenshots/outer-slide.png) · [楼层小窗](screenshots/room-floor.png) · [原始裁切](screenshots/room-audit.png) · [去除封闭残间后](screenshots/room-fixed.png)
+
+使用 Godot 4.6.2、macOS 与 Apple M3 Pro，从独立副本冷导入根工程和 PipeWeaver。tools/run_gate.sh 通过 24 组无界面检查。图形模式运行外轮廓、室内楼层、布局模板、房间、手动门窗、方案集成、墙板、融合、街区、地图导入和地图验收共 11 组。街区 MCP 通过。无界面退出时的资源释放提示与修改前基线一致。
+
+| 专项脚本 | 无界面断言 | 图形断言 | 主要验证 |
+| --- | ---: | ---: | --- |
+| run_facade_mount.gd | 586 | 588 | 实际窗口拖放、宽高与平移手柄、输入、历史、开闭碰撞、墙板、资产尺寸、保存重开 |
+| run_room_editing.gd | 1076 | 1081 | 联动内外墙、房间换向、重选、拖门、单层与全楼、上下梯位、相机、逐层柱网 |
+| run_interior_templates_test.gd | 15522 | 15526 | 四种原型、四种朝向、三种建筑旋转，原始与清理后对照，包含逐碰撞顶点断言 |
+| run_interior_levels_test.gd | 3797 | 3805 | 隔墙、门洞、楼梯、楼板和内墙可见性 |
+
+- 18 × 12 m 拱顶机库，层高 8 m。默认 8 × 5 m 门，连续拖动宽高，数值修改到 11.2 × 6.5 m。验证关闭时门板挡住射线，打开后射线穿过两面墙，洞口上方仍有碰撞。需求统计以 11200 × 6500 mm 记录。
+- 19 × 10 m 办公楼在四种旋转角下均检出 7 间合格、2 间无门。去除外围实墙后保留 7 间合格房间。另测共墙、无门、反向、短通道、门前遮挡、多门、未标通道、二层覆盖。16 × 12 m 的截图是另一个测试样例。
+- 入口检查只校验门与标注通道的直接几何关系。未覆盖整楼导航、动态卷帘动画、跨多层门洞或跨折角的手动门窗。房间一键同步限可识别的四段矩形墙组，融合体按来源分区操作。
+
 ## 2026-12-20 · 室内布局模板
 
 [原型编辑](https://github.com/Nanolinb/pcg-pipeline/blob/codex/district-workbench/reports/plan-workbench/pcg-template-editor.jpg) · [试铺预览](https://github.com/Nanolinb/pcg-pipeline/blob/codex/district-workbench/reports/plan-workbench/pcg-templates.jpg) · [应用后剖切](https://github.com/Nanolinb/pcg-pipeline/blob/codex/district-workbench/reports/plan-workbench/pcg-template-floor.jpg)

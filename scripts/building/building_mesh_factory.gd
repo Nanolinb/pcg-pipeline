@@ -16,6 +16,8 @@ class GeometryBuffers extends RefCounted:
 
 static func component(definition) -> ArrayMesh:
 	match definition.geometry:
+		definition.Geometry.HANGAR_DOOR:
+			return hangar(definition.size,false)
 		definition.Geometry.FRAME:
 			return _frame(definition.size, definition.frame_width, false)
 		definition.Geometry.DOOR:
@@ -653,6 +655,29 @@ static func _industrial_gate(size: Vector3, width: float) -> ArrayMesh:
 		panels.append({"size":Vector3(inner_width,.045,size.z*.3),"center":Vector3(0.,inner_height*y,size.z*.15)})
 	var accent := MeshBuildUtil.boxes(panels)
 	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES,accent.surface_get_arrays(0))
+	return mesh
+
+static func hangar(size:Vector3,opened:bool) -> ArrayMesh:
+	var bar := minf(.16,minf(size.x,size.y)*.12)
+	var frame := []
+	for side in [-1,1]:
+		frame.append({"size":Vector3(bar,size.y,size.z),"center":Vector3(side*(size.x-bar)*.5,0.,size.z*.5)})
+	frame.append({"size":Vector3(size.x-2*bar,bar,size.z*.97),"center":Vector3(0.,(size.y-bar)*.5,size.z*.5)})
+	var mesh := MeshBuildUtil.boxes(frame)
+	if not opened:
+		var shutters := []
+		var count := maxi(2,ceili(size.y/.42))
+		var pitch := (size.y-bar)/count
+		for i in count:
+			shutters.append({"size":Vector3(size.x-2*bar-.005,pitch-.012,size.z*.38),
+				"center":Vector3(0.,-size.y*.5+(i+.5)*pitch,size.z*.29)})
+		mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES,MeshBuildUtil.boxes(shutters).surface_get_arrays(0))
+		var rails := []
+		for side in [-1,1]:
+			for i in 3:
+				rails.append({"size":Vector3(bar*.6,bar*.8,.015),"center":Vector3(side*(size.x-bar)*.5,-size.y*.5+bar*(1+i*1.45),size.z+.01)})
+		rails.append({"size":Vector3(size.x-bar*2-.01,.045,.02),"center":Vector3(0.,-size.y*.5+.035,size.z*.6)})
+		mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES,MeshBuildUtil.boxes(rails).surface_get_arrays(0))
 	return mesh
 
 static func _double_door(size: Vector3, width: float) -> ArrayMesh:
