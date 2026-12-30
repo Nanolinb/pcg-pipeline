@@ -209,10 +209,14 @@ func _build_single(footprint: PCGBuildingFootprint, master_seed: String,
 		if definition==null:
 			continue
 		var transform := preload("res://scripts/building/wall_attach.gd").facade_transform(footprint,item)
-		var component_scale := Vector3(float(item.width)/definition.size.x,float(item.height)/definition.size.y,1.)
+		# Rails and canopies can extend beyond, or stop short of, the nominal frame.
+		var bounds := definition.get_mesh().get_aabb()
+		var component_scale := Vector3(float(item.width)/definition.size.x,float(item.height)/bounds.size.y,1.)
+		transform.origin.y -= bounds.get_center().y*component_scale.y
 		_add_component(custom,definition,transform,component_scale,footprint.id)
 		var visual := custom.get_child(custom.get_child_count()-1)
 		visual.set_meta("attachment_id",item.id)
+		visual.set_meta("mounted_size",Vector3(item.width,item.height,definition.size.z))
 	root.set_meta("custom_attachment_count",custom.get_child_count())
 	var window := catalog.get_definition(footprint.window_component_id)
 	var door := catalog.get_definition(footprint.double_door_component_id) if footprint.use_double_entrance else catalog.get_definition(footprint.door_component_id)

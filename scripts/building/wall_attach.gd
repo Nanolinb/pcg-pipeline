@@ -57,7 +57,7 @@ static func validation_errors(f,catalog = null) -> PackedStringArray:
 			errors.append("%s：宽须为 0.4–24 m，高须为 0.5–24 m。" % item.id)
 		elif half+EDGE_MARGIN>float(item.u)*length or half+EDGE_MARGIN>(1.0-float(item.u))*length:
 			errors.append("%s：附着宽度超出墙面或过于靠近转角。" % item.id)
-		if item.center_y-item.height*.5<0.02 or item.center_y+item.height*.5>f.height():
+		if item.center_y-item.height*.5<0.02-0.000001 or item.center_y+item.height*.5>f.height()+0.000001:
 			errors.append("%s：附着高度须位于建筑主体范围内。" % item.id)
 	return errors
 
@@ -148,6 +148,12 @@ static func resize_drag(f,item: Dictionary,kind: String,origin: Vector3,directio
 		var width := clampf(absf(along-float(item.u)*length)*2.,MIN_WIDTH,MAX_WIDTH)
 		width = minf(width,minf(float(item.u)*length-EDGE_MARGIN,(1.-float(item.u))*length-EDGE_MARGIN)*2.)
 		return {"width":snappedf(maxf(MIN_WIDTH,width),.05)}
-	var height := clampf(absf(hit.y-f.ground_elevation-float(item.center_y))*2.,MIN_HEIGHT,MAX_HEIGHT)
-	height = minf(height,minf(float(item.center_y)-.02,f.height()-float(item.center_y))*2.)
-	return {"height":snappedf(maxf(MIN_HEIGHT,height),.05)}
+	var bottom := bottom_y(item)
+	var height := snappedf(hit.y-f.ground_elevation-bottom,.05)
+	return resized_height(item,clampf(height,MIN_HEIGHT,minf(MAX_HEIGHT,f.height()-bottom)))
+
+static func bottom_y(item: Dictionary) -> float:
+	return float(item.center_y)-float(item.height)*.5
+
+static func resized_height(item: Dictionary,height: float) -> Dictionary:
+	return {"height":height,"center_y":bottom_y(item)+height*.5}
