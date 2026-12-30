@@ -1,10 +1,11 @@
 extends RefCounted
 
-# Only exported data of the four known plan types crosses the file boundary.
+# Only exported data of known plan types crosses the file boundary.
 # Node paths, scripts and Resource references never come from the document.
 const PATH := "user://building-plan.json"
 const BATCH := "user://building-demand.json"
-static var CHILDREN := {"footprints":PCGBuildingFootprint,"fused_sections":PCGBuildingFootprint,
+static var CHILDREN := {"decoration_rules":PCGFacadeDecorationRule,
+	"footprints":PCGBuildingFootprint,"fused_sections":PCGBuildingFootprint,
 	"connectors":PCGSkybridgeConnector,"skybridges":PCGSkybridgeDefinition,"ground_roads":PCGGroundRoad}
 const Design = preload("res://scripts/district/level_design.gd")
 
@@ -19,7 +20,7 @@ static func encode(obj: Resource) -> Dictionary:
 	var data := {}
 	for key in fields(obj):
 		var v: Variant = obj.get(key)
-		if key in ["handles","map_data","roof","custom_attachments","mounts","ground_roads","heights","source"] and v.is_empty():
+		if key in ["handles","map_data","roof","decoration_rules","custom_attachments","mounts","ground_roads","heights","source"] and v.is_empty():
 			continue
 		if CHILDREN.has(key):
 			data[key] = []
@@ -45,6 +46,8 @@ static func decode(data: Variant, obj: Resource, depth := 0) -> bool:
 		keys.erase("map_data")
 	if obj is PCGBuildingPlan and data is Dictionary and not data.has("ground_roads"):
 		keys.erase("ground_roads")
+	if obj is PCGBuildingFootprint and data is Dictionary and not data.has("decoration_rules"):
+		keys.erase("decoration_rules")
 	if obj is PCGBuildingFootprint and data is Dictionary and not data.has("handles"):
 		keys.erase("handles")
 	if obj is PCGBuildingFootprint and data is Dictionary and not data.has("roof"):
@@ -64,10 +67,15 @@ static func decode(data: Variant, obj: Resource, depth := 0) -> bool:
 		if CHILDREN.has(key):
 			if not v is Array:
 				return false
+			var rule_ids := {}
 			for entry in v:
 				var child: Resource = CHILDREN[key].new()
 				if not decode(entry,child,depth+1):
 					return false
+				if child is PCGFacadeDecorationRule:
+					if rule_ids.has(child.component_id) or not child.validation_errors().is_empty() or not PCGFacadeDecorationRule.FloorScope.values().has(child.floor_scope):
+						return false
+					rule_ids[child.component_id] = true
 				dest.append(child)
 		elif key=="nodes":
 			if not v is Array:

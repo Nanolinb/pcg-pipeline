@@ -41,6 +41,7 @@ func run():
 	ui.assets.asset_dir = tmp
 	root.add_child(ui)
 	await capture(root,"workbench")
+	test_decoration_io(ui.catalog)
 	var original_root: Node = ui.building_nodes.house_l
 	var components := original_root.get_node("StandardComponents")
 	var count := components.get_child_count()
@@ -328,3 +329,30 @@ func small_plan():
 	check(ui.plan.footprints.size()==3 and ui.plan.skybridges.size()==1,"undo to original")
 	ui._select_footprint(&"house_l")
 	ui._reset_camera()
+
+func test_decoration_io(catalog: PCGBuildingComponentCatalog):
+	var plan := PCGBuildingPlan.demo()
+	var f := plan.footprints[0]
+	var before := Doc.encode(f)
+	before.erase("decoration_rules")
+	var old := PCGBuildingFootprint.new()
+	check(Doc.decode(before,old) and old.decoration_rules.is_empty(),"legacy plan uses default decorations")
+	f.decoration_rules = f.default_decoration_rules()
+	var ac = f.decoration_rules.filter(func(r): return r.component_id==&"air_conditioner_basic")[0]
+	ac.probability = .37
+	ac.enabled = false
+	ac.floor_scope = PCGFacadeDecorationRule.FloorScope.GROUND
+	var path := tmp+"/decorations.json"
+	check(Doc.save(plan,catalog,path)=="","save custom decoration rules")
+	var result := Doc.read(catalog,path)
+	check(result.error=="" and Doc.revision(plan)==Doc.revision(result.plan),"custom rules survive JSON round trip")
+	if result.error=="":
+		var saved = result.plan.footprints[0].decoration_rules
+		check(saved.size()==f.decoration_rules.size() and saved.all(func(rule): return rule is PCGFacadeDecorationRule)
+			and saved.any(func(rule): return rule is PCGFacadeDecorationRule and rule.semantic_data()==ac.semantic_data()),"typed AC rule preserved")
+	var entry: Dictionary = ac.semantic_data()
+	var invalid := entry.duplicate()
+	invalid.floor_scope = 99
+	for bad in [["():<Resource#123>"],[entry,entry],[invalid]]:
+		before.decoration_rules = bad
+		check(not Doc.decode(before,PCGBuildingFootprint.new()),"reject corrupt decoration rule")
