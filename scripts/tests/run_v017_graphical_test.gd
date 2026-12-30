@@ -78,12 +78,10 @@ func run():
 	await process_frame
 	f=ui.plan.get_footprint(&"Hangar")
 	await capture("wall_attach")
-	ui._set_tool_group(ui.tool_groups["屋顶与内院"],false)
-	check(not ui.tool_groups["屋顶与内院"].get_meta("content").visible,"secondary group starts collapsed")
-	ui.tool_groups["屋顶与内院"].pressed.emit()
-	check(ui.tool_groups["屋顶与内院"].get_meta("content").visible,"group header expands")
-	ui.tool_groups["屋顶与内院"].pressed.emit()
-	ui._set_tool_group(ui.ground_road_tools.get_meta("heading"),true)
+	await event_click(ui.menu.buttons.roof.get_global_rect().get_center())
+	check(ui.menu.pages.roof.visible and not ui.menu.pages.facade.visible,"one active tool category")
+	await event_click(ui.menu.buttons.road.get_global_rect().get_center())
+	check(ui.menu.pages.road.visible and ui.road_width_spin.is_visible_in_tree(),"road tools and inspector")
 	ui.road_policy.select(1)
 	ui._begin_road_drawing()
 	for world in [Vector2(1,3),Vector2(3,3),Vector2(5,3)]:

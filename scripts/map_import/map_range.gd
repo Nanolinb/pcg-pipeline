@@ -115,7 +115,7 @@ func clip_row(row:Dictionary,pieces:Array) -> Array:
 	return result
 
 func input(event) -> bool:
-	if tool.selected==0 or (panel.src.rows.is_empty() and panel.src.zones.is_empty()):
+	if tool.selected==0 or (panel.src.rows.is_empty() and panel.src.zones.is_empty() and not panel.land_only):
 		return false
 	if not event is InputEventMouseButton and not event is InputEventMouseMotion:
 		return false
@@ -134,6 +134,9 @@ func input(event) -> bool:
 		elif marking:
 			if tool.selected>=5:
 				var shape := rect(point)
+				if absf(start.x-point.x)<0.01 or absf(start.y-point.y)<0.01:
+					clear_trace()
+					return true
 				if tool.selected==5:
 					panel.src.zones.append(shape)
 					panel.src.manual_zones.append(shape)

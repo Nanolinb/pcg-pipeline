@@ -75,6 +75,7 @@ run_test "project versions" run_versions
 run_test "architecture guard" python3 "$ROOT_DIR/tools/check_architecture.py"
 run_logged_test "Surface Component headless smoke" "PCG_SMOKE_TEST_PASS" "$GODOT_BIN" --headless --path "$ROOT_DIR" -s scripts/tests/run_smoke_test.gd
 run_logged_test "building plan workbench" "BUILDING_TEST_RESULT: PASS" "$GODOT_BIN" --headless --path "$ROOT_DIR" -s scripts/tests/run_building_test.gd
+run_logged_test "workbench menu" "WORKBENCH_MENU: PASS" "$GODOT_BIN" --headless --path "$ROOT_DIR" -s scripts/tests/run_workbench_menu.gd
 run_logged_test "custom wall attachments" "WALL_ATTACH: PASS" "$GODOT_BIN" --headless --path "$ROOT_DIR" -s scripts/tests/run_wall_attach_test.gd
 run_logged_test "footprint curve editing" "OUTLINE_TEST: PASS" "$GODOT_BIN" --headless --path "$ROOT_DIR" -s scripts/tests/run_outline_test.gd
 run_logged_test "interior levels and wall visibility" "INTERIOR_LEVELS: PASS" "$GODOT_BIN" --headless --path "$ROOT_DIR" -s scripts/tests/run_interior_levels_test.gd

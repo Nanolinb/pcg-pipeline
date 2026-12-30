@@ -298,7 +298,7 @@ func small_plan():
 	ui.session.undo()
 	ui.skybridge_tab_button.pressed.emit()
 	await process_frame
-	check(ui.tool_scroll.scroll_vertical>0 and ui.plan_editor.get_global_rect()==rect,"plan stays fixed while scrolling bridge tools")
+	check(ui.menu.pages.bridge.visible and not ui.menu.pages.building.visible and ui.plan_editor.get_global_rect()==rect,"plan stays fixed while switching bridge tools")
 	ui.footprint_tab_button.pressed.emit()
 	check(ui.tool_scroll.scroll_vertical==0,"return to footprint tools")
 	var next := PCGBuildingPlan.new()

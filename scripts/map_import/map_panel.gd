@@ -28,7 +28,9 @@ var overlay := Control.new()
 var road_candidates: Array = []
 var road_issues := PackedStringArray()
 
-func open(editor):
+var land_only := false
+
+func open(editor,entry := ""):
 	ui = editor
 	title = "导入地图   /   建筑岛预览"
 	dialog_hide_on_ok = false
@@ -37,7 +39,11 @@ func open(editor):
 	get_cancel_button().text = "取消"
 	get_ok_button().text = "应用到顶视图"
 	get_ok_button().disabled = true
-	confirmed.connect(apply)
+	land_only = entry in ["growth","reserved","policy"]
+	if land_only:
+		confirmed.connect(save_ranges)
+	else:
+		confirmed.connect(apply)
 	close_requested.connect(hide)
 	visibility_changed.connect(func():
 		if not visible:
@@ -64,7 +70,7 @@ func open(editor):
 	button("在线查询  ·  坐标与范围  ▾",func(): query.visible = not query.visible)
 	sidebar.add_child(query)
 	query.setup(self)
-	query.hide()
+	query.visible = entry=="query"
 	button("本地地图 / 图片 …",pick)
 	sidebar.add_child(photo)
 	photo.setup(self)
@@ -121,7 +127,38 @@ func open(editor):
 	overlay.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	overlay.draw.connect(_draw_map.bind(overlay))
 	revision = Doc.revision(ui.plan)
+	if land_only:
+		_setup_land(entry)
 	popup_centered_clamped(Vector2i(950,610))
+	if entry in ["local","road"]:
+		pick.call_deferred(entry=="road")
+
+func _setup_land(entry: String):
+	title = "用地规划  /  当前方案"
+	for child in sidebar.get_children():
+		child.visible = child in [region.tool,policy,notice]
+	for index in 5:
+		region.tool.set_item_disabled(index,true)
+	region.tool.select(6 if entry=="reserved" else 5)
+	var label := Label.new()
+	label.text = "补全策略"
+	sidebar.add_child(label)
+	sidebar.move_child(label,policy.get_index())
+	notice.text = "左键拖框新增范围，右键平移，滚轮缩放。绿色为生长区，红色为禁建区。仅保存约束，已有建筑保持原位。"
+	button("清除本次新增范围",func():
+		src.zones.clear()
+		src.manual_zones.clear()
+		src.excluded.clear()
+		region.areas.clear()
+		region.clear_trace())
+	button("适配视图",fit)
+	get_ok_button().text = "保存用地与策略"
+	get_ok_button().disabled = false
+	for road in ui.plan.ground_roads:
+		region.roads.append(road.points)
+	fit()
+	if entry=="policy":
+		policy.grab_focus.call_deferred()
 
 func button(label:String,cb:Callable):
 	var b := Button.new()
@@ -129,11 +166,13 @@ func button(label:String,cb:Callable):
 	sidebar.add_child(b)
 	b.pressed.connect(cb)
 
-func pick():
+func pick(roads_only := false):
 	var picker := FileDialog.new()
 	picker.file_mode = FileDialog.FILE_MODE_OPEN_FILE
 	picker.access = FileDialog.ACCESS_FILESYSTEM
 	picker.filters = PackedStringArray(["*.geojson,*.json,*.jpg,*.jpeg,*.png,*.webp ; 地图或图片"])
+	if roads_only:
+		picker.filters = PackedStringArray(["*.geojson,*.json ; 道路与建筑"])
 	add_child(picker)
 	picker.file_selected.connect(func(path):
 		if path.get_extension().to_lower() in ["geojson","json"]:
@@ -175,6 +214,9 @@ func load_data(data,tag:String,from_photo:=false):
 	refresh()
 
 func grow(manual:bool):
+	if land_only:
+		preview.queue_redraw()
+		return
 	src.populate(ui.plan,sample.selected,policy.selected,manual)
 	refresh()
 
@@ -191,6 +233,15 @@ func fit():
 		points.append_array(road.points)
 	for zone in src.zones+Source.rings(ui.plan.map_data,"growth"):
 		points.append_array(zone)
+	if land_only:
+		for building in ui.plan.footprints:
+			points.append_array(building.normalized_polygon())
+		for road in region.roads:
+			points.append_array(road)
+		for zone in src.excluded+Source.rings(ui.plan.map_data,"reserved"):
+			points.append_array(zone)
+		if points.is_empty():
+			points.append_array(PackedVector2Array([Vector2(-50,-50),Vector2(50,50)]))
 	bounds = Rect2()
 	if points.size():
 		bounds = Rect2(points[0],Vector2.ZERO)
@@ -321,7 +372,7 @@ func _draw_map(canvas:Control):
 		return
 	var size2 := canvas.size
 	canvas.draw_rect(Rect2(Vector2.ZERO,size2),Color("13242c"))
-	if src.rows.is_empty() and src.zones.is_empty() and not photo.texture:
+	if not land_only and src.rows.is_empty() and src.zones.is_empty() and road_candidates.is_empty() and not photo.texture:
 		canvas.draw_string(ThemeDB.fallback_font,Vector2(30,60),"选择地图文件，预览建筑轮廓",HORIZONTAL_ALIGNMENT_LEFT,-1,17,Color("b3c9d2"))
 		return
 	var k := maxf(.001,minf((size2.x-48)/maxf(bounds.size.x,1),(size2.y-70)/maxf(bounds.size.y,1)))
@@ -334,6 +385,12 @@ func _draw_map(canvas:Control):
 		factor = k
 	photo.draw(canvas,Transform2D(Vector2(k,0),Vector2(0,k),o))
 	var tf := Transform2D(Vector2(k,0),Vector2(0,k),o)
+	if land_only:
+		for building in ui.plan.footprints:
+			var outline: PackedVector2Array = tf*building.normalized_polygon()
+			if outline.size()<3: continue
+			outline.append(outline[0])
+			canvas.draw_polyline(outline,Color("88b0c0"),1.5,true)
 	for zone in src.zones+Source.rings(ui.plan.map_data,"growth"):
 		canvas.draw_colored_polygon(tf*zone,Color("529c772f"))
 	for zone in src.excluded+Source.rings(ui.plan.map_data,"reserved"):

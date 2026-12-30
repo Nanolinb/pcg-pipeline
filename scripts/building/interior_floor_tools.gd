@@ -81,11 +81,10 @@ func enter():
 		return
 	var target: PCGBuildingFootprint = host._route_target()
 	if not target or host.selected_ids.size()!=1:
-		host.footprint_tab_button.set_pressed_no_signal(true)
 		host.status_label.text = "请先在主体平面选中一栋建筑，融合建筑请点选来源分区。"
 		return
 	host._exit_interior_preview()
-	host.floor_tab.set_pressed_no_signal(true)
+	host.menu.select("interior")
 	saved = {"pan":view._pan_offset,"zoom":view._zoom,"target":host.camera_target,
 		"yaw":host.camera_yaw,"pitch":host.camera_pitch,"distance":host.camera_distance,
 		"gizmos":host.gizmos.visible}
@@ -93,8 +92,7 @@ func enter():
 	view.mouse_default_cursor_shape = Control.CURSOR_CROSS
 	host.gizmos.hide()
 	host.attachment_button.disabled = true
-	host.tool_scroll.hide()
-	host.plan_hint.hide()
+	host.current_floor_button.hide()
 	wall_tools.choose("draw")
 	show()
 	level = 0
@@ -131,7 +129,7 @@ func example():
 		enter()
 		select_level(1)
 	else:
-		host.footprint_tab_button.set_pressed_no_signal(true)
+		host._choose_tool("building")
 
 func leave():
 	if not visible:
@@ -141,8 +139,7 @@ func leave():
 	hide()
 	view.floor_tools = null
 	host.attachment_button.disabled = false
-	host.tool_scroll.show()
-	host.plan_hint.show()
+	host.current_floor_button.show()
 	host.gizmos.visible = saved.gizmos
 	host.camera_target = saved.target
 	host.camera_yaw = saved.yaw
@@ -166,7 +163,7 @@ func refresh():
 	section = host._route_target()
 	if not section or not host.building_nodes.has(host.selected_id) or host.selected_ids.size()!=1:
 		leave()
-		host.footprint_tab_button.set_pressed_no_signal(true)
+		host._choose_tool("building")
 		return
 	var solved := Routes.solve(section)
 	if solved.error!="":
@@ -176,7 +173,7 @@ func refresh():
 	layout = solved.levels[level]
 	selector.clear()
 	for i in section.floors:
-		selector.add_item("%dF%s" % [i+1,"  •" if section.interior_design.get("levels",{}).has(str(i)) else ""])
+		selector.add_item("当前层 %dF%s" % [i+1,"  •" if section.interior_design.get("levels",{}).has(str(i)) else ""])
 	selector.select(level)
 	program.select(Routes.USES.keys().find(section.interior_design.use))
 	modes.stairs.disabled = level==section.floors-1 and not Routes.Roof.attic(section)
