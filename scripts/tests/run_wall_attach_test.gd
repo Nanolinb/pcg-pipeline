@@ -74,6 +74,7 @@ func run():
 	expect(is_equal_approx(resized.get("width",0.),4.),"width handle uses wall-plane distance")
 	var moved := Attach.wall_plane_drag(f,item,Vector3(7,3.5,-10),Vector3.BACK)
 	expect(is_equal_approx(moved.get("u",0.),7./16.) and is_equal_approx(moved.get("center_y",0.),3.5),"move handle preserves wall plane")
+	test_height_grip(catalog)
 	await ui(plan,catalog,path)
 	mixed_facade(catalog,path)
 	for file in DirAccess.get_files_at(folder):
@@ -97,6 +98,15 @@ func ui(plan: PCGBuildingPlan,catalog,path: String):
 	expect(is_equal_approx(workbench.plan.get_footprint(&"Hangar").custom_attachments[0].width,6.5),"numeric edit undo")
 	workbench.undo_redo.redo()
 	expect(is_equal_approx(workbench.plan.get_footprint(&"Hangar").custom_attachments[0].width,7.),"numeric edit redo")
+	var selected = workbench.plan.get_footprint(&"Hangar").custom_attachments[0]
+	var bottom := Attach.bottom_y(selected)
+	workbench._on_attachment_value_changed(4.,"height")
+	expect(is_equal_approx(selected.height,4.) and is_equal_approx(Attach.bottom_y(selected),bottom),"numeric height keeps original base")
+	workbench._on_attachment_value_changed(8.,"height")
+	expect(is_equal_approx(selected.height,4.) and is_equal_approx(Attach.bottom_y(selected),bottom),"invalid height restores height and center")
+	workbench.undo_redo.undo()
+	selected = workbench.plan.get_footprint(&"Hangar").custom_attachments[0]
+	expect(is_equal_approx(selected.height,5.) and is_equal_approx(Attach.bottom_y(selected),bottom),"height undo restores both values")
 	workbench.queue_free()
 	await process_frame
 
@@ -133,3 +143,25 @@ func mixed_facade(catalog: PCGBuildingComponentCatalog,path: String):
 		expect(slots.any(func(slot): return slot.family=="gate_industrial" and slot.id.ends_with("gate_main") and slot.mm==[4000,3000,240]),"custom slot retains anchor and size")
 		expect(slots.any(func(slot): return slot.family=="hangar_door_basic" and slot.mm==[6000,3500,220]),"openable slot retains dimensions")
 	if built.root: built.root.free()
+
+func test_height_grip(catalog):
+	var f := building()
+	var plan := PCGBuildingPlan.new()
+	plan.footprints.append(f)
+	f.ground_elevation = 1.75
+	for family in ["gate_industrial","door_basic","double_door_canopy_basic"]:
+		for base in [.02,3.02]:
+			var item := Attach.make(family,0,.5,base+1.,3.,2.,"test")
+			f.custom_attachments.assign([item])
+			for target in [2.8,1.5,-1.,8.]:
+				f.ground_elevation = 1.75
+				var origin := Vector3(8,f.ground_elevation+base+target,-10)
+				item.merge(Attach.resize_drag(f,item,"height",origin,Vector3.BACK),true)
+				expect(is_equal_approx(Attach.bottom_y(item),base) and is_equal_approx(item.height,clampf(target,Attach.MIN_HEIGHT,f.height()-base)),family+" height follows top only")
+				expect(Attach.validation_errors(f).is_empty(),family+" height stays in wall")
+				if target in [1.5,2.8]:
+					var built := PCGBuildingGenerator.new().build_plan(plan,catalog)
+					var visual := built.root.get_node("Building_Hangar/CustomAttachments").get_child(0) as MeshInstance3D
+					var box := visual.transform*visual.get_aabb()
+					expect(absf(box.position.y-base)<.00001 and absf(box.end.y-base-target)<.00001,family+" visible mesh spans sill to grip")
+					built.root.free()

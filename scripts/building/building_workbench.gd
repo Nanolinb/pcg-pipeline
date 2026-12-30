@@ -529,6 +529,7 @@ func _build_inspector(canvas: CanvasLayer, right_scroll: ScrollContainer) -> voi
 	attachment_panel.add_child(attachment_label)
 	attachment_width_spin = _spin_row(attachment_panel,"宽度（米）",Attach.MIN_WIDTH,Attach.MAX_WIDTH,.05)
 	attachment_height_spin = _spin_row(attachment_panel,"高度（米）",Attach.MIN_HEIGHT,Attach.MAX_HEIGHT,.05)
+	attachment_height_spin.tooltip_text = "调整高度时保持门底标高不变。移动整扇门请调整中心高度。"
 	attachment_u_spin = _spin_row(attachment_panel,"沿墙位置",0.,1.,.01)
 	attachment_y_spin = _spin_row(attachment_panel,"中心高度（米）",0.,200.,.05)
 	for pair in [[attachment_width_spin,"width"],[attachment_height_spin,"height"],[attachment_u_spin,"u"],[attachment_y_spin,"center_y"]]:
@@ -2811,11 +2812,14 @@ func _on_attachment_value_changed(value: float,field: String) -> void:
 	if item.is_empty():
 		return
 	var before := _plan_snapshot()
-	var previous: float = item[field]
-	item[field] = value
+	var previous := item.duplicate()
+	if field == "height":
+		item.merge(Attach.resized_height(item,value),true)
+	else:
+		item[field] = value
 	var problems := Attach.validation_errors(f,catalog)
 	if not problems.is_empty() or not _sync_plan():
-		item[field] = previous
+		item.merge(previous,true)
 		_sync_plan()
 		status_label.text = problems[0] if not problems.is_empty() else "附着尺寸无效，已保留上一份有效显示。"
 		_update_attachment_panel()
@@ -3010,10 +3014,12 @@ func _unhandled_input(event: InputEvent) -> void:
 		var item := Attach.find(f,selected_attachment_id) if f!=null else {}
 		if not item.is_empty():
 			var values: Dictionary = attachment_gizmos.drag_value(_attachment_drag,f,event.position)
-			for key in values:
-				item[key] = values[key]
 			if not values.is_empty():
-				_sync_plan()
+				var previous := item.duplicate()
+				item.merge(values,true)
+				if not _sync_plan():
+					item.merge(previous,true)
+					_sync_plan()
 		get_viewport().set_input_as_handled()
 	elif event is InputEventMouseMotion and not _main_drag.is_empty():
 		_drag_main(event.position)

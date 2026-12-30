@@ -77,6 +77,30 @@ func run():
 	ui.undo_redo.redo()
 	await process_frame
 	f=ui.plan.get_footprint(&"Hangar")
+	var door: Dictionary = f.custom_attachments[0]
+	var base: float = door.center_y-door.height*.5
+	var initial_height: float = door.height
+	for item in ui.attachment_gizmos.grips:
+		if item.kind=="height" and item.id==id: grip=item
+	start = ui.camera.unproject_position(grip.position)
+	press.position=start
+	press.global_position=start
+	root.push_input(press,true)
+	await process_frame
+	motion.position=start-Vector2(0,48)
+	motion.global_position=motion.position
+	motion.relative=Vector2(0,-48)
+	root.push_input(motion,true)
+	await process_frame
+	release.position=motion.position
+	release.global_position=motion.position
+	root.push_input(release,true)
+	await process_frame
+	check(door.height>initial_height and is_equal_approx(door.center_y-door.height*.5,base),"height grip lifts top only")
+	ui.undo_redo.undo()
+	await process_frame
+	f=ui.plan.get_footprint(&"Hangar")
+	check(is_equal_approx(f.custom_attachments[0].height,initial_height),"one undo restores door height")
 	await capture("wall_attach")
 	await event_click(ui.menu.buttons.roof.get_global_rect().get_center())
 	check(ui.menu.pages.roof.visible and not ui.menu.pages.facade.visible,"one active tool category")
