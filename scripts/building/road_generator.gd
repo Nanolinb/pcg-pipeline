@@ -44,7 +44,7 @@ static func _cross_sections(road: PCGGroundRoad) -> Array:
 	for index in road.points.size():
 		if index==0 or index==road.points.size()-1:
 			var other := 1 if index==0 else index-1
-			var axis := (road.points[index]-road.points[other]).normalized()*(1. if index==0 else -1.)
+			var axis := (road.points[other]-road.points[index]).normalized() if index==0 else (road.points[index]-road.points[other]).normalized()
 			result.append(Vector2(-axis.y,axis.x)*road.width*.5)
 			continue
 		var before := (road.points[index]-road.points[index-1]).normalized()
@@ -102,7 +102,5 @@ static func _segment(vertices: PackedVector3Array,normals: PackedVector3Array,uv
 		var next := (edge+1)%4
 		var direction: Vector3 = ring[next]-ring[edge]
 		var outward := Vector3(direction.z,0.,-direction.x).normalized()
-		if edge%2==1:
-			outward = (b-a).normalized()*(1. if edge==1 else -1.)
 		MeshBuild.add_face(vertices,normals,uvs,indices,PackedVector3Array([low[edge],low[next],high[next],high[edge]]),outward,
 			PackedVector2Array([Vector2.ZERO,Vector2(direction.length(),0.),Vector2(direction.length(),.06),Vector2(0.,.06)]))

@@ -2,7 +2,7 @@ extends SceneTree
 
 var ui
 var failures: Array[String] = []
-var output_dir := "res://reports/release_verification/road-usability/run_%d" % OS.get_process_id()
+var output_dir := "user://road-pilot-usability-%d-%d" % [OS.get_process_id(),Time.get_ticks_usec()]
 
 func _initialize():
 	call_deferred("run")
@@ -31,16 +31,21 @@ func run():
 	ui=load("res://scenes/building_workbench.tscn").instantiate(); ui.plan=fixture(); root.add_child(ui)
 	await process_frame; await process_frame
 	ui.camera_target=Vector3(0,2,0); ui.camera_yaw=.55; ui.camera_pitch=.5; ui.camera_distance=34; ui._update_camera()
-	ui.road_candidate=road(); ui.road_policy.select(0); ui._preview_road()
+	ui._choose_tool("road")
+	ui.road_width_spin.value = 5.
+	ui.road_start.pressed.emit()
+	for point in road().points: ui._append_road_draft_point(point,0.)
+	ui.road_finish.pressed.emit()
+	check(ui.road_apply.text=="创建道路" and not ui.road_delete.visible,"new draft has create, no delete")
 	check(ui.road_impact_root.get_child_count()>0,"conflict ghost visible")
 	await capture("road_conflict")
 	ui.road_policy.select(1); ui._preview_road()
 	check(ui.road_impact_root.get_child_count()>0,"retreat ghost visible")
 	await capture("road_retreat_preview")
-	ui._apply_road(); await process_frame
+	ui.road_apply.pressed.emit(); await process_frame
 	check(ui.road_candidate!=null and ui.road_delete.visible and ui.road_apply.text=="更新道路","second edit visible")
 	await capture("road_second_edit")
-	ui._delete_road(); await process_frame
+	ui.road_delete.pressed.emit(); await process_frame
 	check(ui.plan.ground_roads.is_empty(),"delete road")
 	ui.undo_redo.undo(); await process_frame
 	check(ui.plan.ground_roads.size()==1,"undo delete")

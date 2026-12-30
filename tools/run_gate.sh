@@ -82,6 +82,9 @@ run_logged_test "interior levels and wall visibility" "INTERIOR_LEVELS: PASS" "$
 run_logged_test "interior templates" "INTERIOR_TEMPLATES: PASS" "$GODOT_BIN" --headless --path "$ROOT_DIR" -s scripts/tests/run_interior_templates_test.gd
 run_logged_test "room door and hall checks" "ROOM_CHECK: PASS" "$GODOT_BIN" --headless --path "$ROOT_DIR" -s scripts/tests/run_room_check_test.gd
 run_logged_test "road host contract" "ROAD_HOST: PASS" "$GODOT_BIN" --headless --path "$ROOT_DIR" -s scripts/tests/run_road_host.gd
+run_logged_test "standalone road module" "ROAD_MODULE: PASS" "$GODOT_BIN" --headless --path "$ROOT_DIR" -s scripts/tests/road/run_road_module.gd
+run_logged_test "road module host integration" "ROAD_INTEGRATION: PASS" "$GODOT_BIN" --headless --path "$ROOT_DIR" -s scripts/tests/road/run_road_integration_test.gd
+run_logged_test "road and building integration" "ROAD_LINK: PASS" "$GODOT_BIN" --headless --path "$ROOT_DIR" -s scripts/tests/run_road_link.gd
 run_logged_test "ground road policies" "ROAD_TEST: PASS" "$GODOT_BIN" --headless --path "$ROOT_DIR" -s scripts/tests/run_road_test.gd
 run_logged_test "3D road and elevated supports" "ROAD_3D: PASS" "$GODOT_BIN" --headless --path "$ROOT_DIR" -s scripts/tests/run_road_3d_test.gd
 run_logged_test "external road import" "ROAD_IMPORT: PASS" "$GODOT_BIN" --headless --path "$ROOT_DIR" -s scripts/tests/run_road_import_test.gd

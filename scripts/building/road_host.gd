@@ -21,12 +21,21 @@ static func protection(plan: PCGBuildingPlan, f: PCGBuildingFootprint) -> String
 		if reason!="": return reason
 	return ""
 
+# Highest occupied roof in a fused group. Match the roof editor's absolute rise.
+static func building_top(f: PCGBuildingFootprint) -> float:
+	var top := f.ground_elevation+f.height()
+	if not f.is_fused():
+		return top+preload("res://scripts/building/roof.gd").rise(f.roof)
+	for section in f.fused_sections:
+		top = maxf(top,building_top(section))
+	return top
+
 static func get_building_snapshot(plan: PCGBuildingPlan) -> Array:
 	var result := []
 	for f in plan.footprints:
 		var record: Dictionary = plan.map_data.get("sources",{}).get(String(f.id),{})
 		result.append({"id":f.id,"polygon":f.normalized_polygon().duplicate(),
-			"top":f.ground_elevation+f.height(),"base":f.ground_elevation,
+			"top":building_top(f),"base":f.ground_elevation,
 			"protected_reason":protection(plan,f),"inferred":record.get("inferred",false)})
 	return result
 
@@ -86,7 +95,7 @@ static func preview_changes(plan: PCGBuildingPlan, road: PCGGroundRoad, policy: 
 		var f := next.get_footprint(id)
 		if f==null or policy=="protect" or protection(plan,f)!="":
 			return failure("禁止移动该建筑",id)
-		if not intersects.call(f.normalized_polygon(),road.duplicate(true),f.ground_elevation+f.height()):
+		if not intersects.call(f.normalized_polygon(),road.duplicate(true),building_top(f)):
 			return failure("拒绝移动未受影响的建筑",id)
 		_translate(f,delta)
 		moved.append(id)
@@ -103,12 +112,13 @@ static func preview_changes(plan: PCGBuildingPlan, road: PCGGroundRoad, policy: 
 static func validate_changes(next: PCGBuildingPlan, road_id: StringName, moved: Array,
 		intersects: Callable, conflicts: Array) -> Dictionary:
 	var site := get_site_constraints(next)
+	var roads := get_road_snapshot(next)
 	for f in next.footprints:
 		var poly := f.normalized_polygon()
 		var changed := moved.has(f.id)
-		for r in next.ground_roads:
+		for r in roads:
 			if not changed and r.id!=road_id: continue
-			if intersects.call(poly,r,f.ground_elevation+f.height()):
+			if intersects.call(poly,r,building_top(f)):
 				if changed: return failure("退让目标仍与道路相交",f.id)
 				if not conflicts.any(func(c): return c.building==f.id):
 					conflicts.append({"building":f.id,"reason":"道路与建筑相交"})

@@ -2,7 +2,7 @@ extends SceneTree
 
 var ui
 var failures: Array[String] = []
-var output_dir := "res://reports/release_verification/v0.18.0"
+var output_dir := "user://road-pilot-mainview-%d-%d" % [OS.get_process_id(),Time.get_ticks_usec()]
 
 func _initialize():
 	call_deferred("run")

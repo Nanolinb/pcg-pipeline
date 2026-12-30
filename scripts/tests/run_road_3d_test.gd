@@ -24,6 +24,12 @@ func elevated() -> PCGGroundRoad:
 	road.width = 5.
 	return road
 
+func straight() -> PCGGroundRoad:
+	var road := PCGGroundRoad.new()
+	road.id = &"flat"
+	road.points = PackedVector2Array([Vector2(-16,3),Vector2(16,3)])
+	return road
+
 func run():
 	var road := elevated()
 	expect(road.validation_errors().is_empty(),"3D road validates")
@@ -33,6 +39,16 @@ func run():
 	road.set_point_height(0,0.)
 	var mesh := RoadMesh.mesh(road)
 	expect(mesh.get_surface_count()==1 and mesh.get_aabb().end.y>=6.,"sloped deck reaches elevated nodes")
+	# Clockwise triangles face the camera from above, including first and last
+	# sections at a bend. Reversed end sections used to hide the flat deck.
+	for sample in [road,straight()]:
+		var arrays := RoadMesh.mesh(sample).surface_get_arrays(0)
+		var v: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+		var normals: PackedVector3Array = arrays[Mesh.ARRAY_NORMAL]
+		for segment in sample.points.size()-1:
+			for tri in 2:
+				var i: int = segment*36+tri*3
+				expect((v[i+2]-v[i]).cross(v[i+1]-v[i]).y>0 and normals[i].y>0,"upward deck on straight and bent roads")
 	var supports := RoadMesh.support_mesh(road)
 	expect(supports.get_surface_count()>0 and supports.get_aabb().size.y>5.,"elevated road generates real supports")
 	var root := RoadMesh.build([road])

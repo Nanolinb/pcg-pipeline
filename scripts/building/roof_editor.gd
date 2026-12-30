@@ -332,6 +332,10 @@ func apply():
 		if issue!="":
 			notice.text = issue
 			return
+	var road_issue := preload("res://scripts/building/road_controller.gd").placement_error(next,parent,parent.normalized_polygon())
+	if road_issue!="":
+		notice.text = road_issue
+		return
 	if ui._replace_plan(next,"屋顶结构 · "+Roof.LABELS[kind]):
 		hide()
 	else:

@@ -2,7 +2,7 @@ extends SceneTree
 
 var failures: Array[String] = []
 var ui
-var output_dir := "res://reports/release_verification/v0.17.0"
+var output_dir := "user://road-pilot-v017-%d-%d" % [OS.get_process_id(),Time.get_ticks_usec()]
 
 func _initialize():
 	call_deferred("run")
@@ -114,6 +114,12 @@ func run():
 	var last: Vector2 = ui.plan_editor.global_position+ui.plan_editor.world_to_screen(Vector2(5,3))
 	await event_click(last,MOUSE_BUTTON_RIGHT)
 	check(ui.road_candidate!=null and ui.plan.ground_roads.is_empty(),"road right-click finishes preview without mutating plan")
+	check(not ui.road_preview_result.ok and ui.road_apply.disabled and "附着" in ui.road_status.text,"protect hand-placed gate during retreat")
+	ui._cancel_road()
+	ui._begin_road_drawing()
+	for world in [Vector2(1,-5),Vector2(3,-5),Vector2(5,-5)]:
+		ui._append_road_draft_point(world,0.)
+	ui._finish_road_drawing()
 	ui._apply_road()
 	await process_frame
 	check(ui.plan.ground_roads.size()==1,"road preview applies")

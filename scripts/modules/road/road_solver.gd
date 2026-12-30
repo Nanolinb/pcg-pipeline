@@ -19,6 +19,7 @@ static func solve(state: Dictionary, road: PCGGroundRoad, policy: String) -> Dic
 		return result
 	var ids := {}
 	var current_polygons := {}
+	var bounds := {}
 	var targets := []
 	for item in state.get("buildings",[]):
 		var building: Dictionary = item
@@ -28,6 +29,7 @@ static func solve(state: Dictionary, road: PCGGroundRoad, policy: String) -> Dic
 			continue
 		ids[id] = true
 		current_polygons[id] = (building.polygon as PackedVector2Array).duplicate()
+		bounds[id] = FootprintGeometryOps.polygon_bounds(building.polygon)
 		if intersects_polygon(building.polygon,road,float(building.get("top",INF))):
 			targets.append(building)
 	targets.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return String(a.get("id",&"")) < String(b.get("id",&"")))
@@ -43,11 +45,13 @@ static func solve(state: Dictionary, road: PCGGroundRoad, policy: String) -> Dic
 		var placed := false
 		for delta in _candidate_moves(building.polygon,road,policy=="replan"):
 			var polygon: PackedVector2Array = Transform2D(0.,delta)*(building.polygon as PackedVector2Array)
+			if intersects_polygon(polygon,road,float(building.get("top",INF))): continue
 			var swept := Geometry2D.convex_hull((building.polygon as PackedVector2Array)+polygon)
-			if _blocked(state,building,polygon,road,current_polygons) or _blocked(state,building,swept,road,current_polygons,false):
+			if _blocked(state,building,swept,road,current_polygons,bounds):
 				continue
 			result.moves[id] = delta
 			current_polygons[id] = polygon
+			bounds[id] = FootprintGeometryOps.polygon_bounds(polygon)
 			placed = true
 			break
 		if not placed:
@@ -104,14 +108,14 @@ static func _candidate_moves(polygon: PackedVector2Array,road: PCGGroundRoad,rep
 			result.append(direction*step*.5)
 	return result
 
-static func _blocked(state: Dictionary,building: Dictionary,polygon: PackedVector2Array,road: PCGGroundRoad,current_polygons: Dictionary = {},check_road := true) -> bool:
+static func _blocked(state: Dictionary,building: Dictionary,polygon: PackedVector2Array,road: PCGGroundRoad,current_polygons: Dictionary,bounds: Dictionary) -> bool:
 	var id: StringName = building.id
-	if check_road and intersects_polygon(polygon,road,float(building.get("top",INF))):
-		return true
+	var extent := FootprintGeometryOps.polygon_bounds(polygon)
 	for other in state.get("buildings",[]):
 		if other.get("id",&"")==id or not other.get("polygon") is PackedVector2Array:
 			continue
-		var other_poly: PackedVector2Array = current_polygons.get(other.get("id"),other.polygon)
+		if not bounds.has(other.id) or not extent.intersects(bounds[other.id],true): continue
+		var other_poly: PackedVector2Array = current_polygons[other.id]
 		if not Geometry2D.intersect_polygons(polygon,other_poly).is_empty():
 			return true
 	for other_road in state.get("roads",[]):
